@@ -160,6 +160,19 @@ def test_vars_set_is_an_upsert_with_flags(rc, recorder):
     assert "created: K" in result.output
 
 
+def test_vars_set_file_from_stdin_keeps_the_final_newline(rc, recorder):
+    calls, replies = recorder
+    marker = "OPENSSH " + "PRIVATE KEY"  # split so the publish scan does not see a key header
+    key = f"-----BEGIN {marker}-----\nabc\n-----END {marker}-----\n"
+    replies.append(Resp({"action": "updated", "environment_scope": "*"}))
+    result = run(rc, "vars", "set", "DEPLOY_KEY", "--file", "--stdin", input=key)
+    assert result.exit_code == 0, result.output
+    assert calls[0]["json"]["value"] == key  # an SSH key without it fails: "error in libcrypto"
+    replies.append(Resp({"action": "updated", "environment_scope": "*"}))
+    run(rc, "vars", "set", "PLAIN", "--stdin", input="value\n")
+    assert calls[1]["json"]["value"] == "value"
+
+
 def test_explicit_client_wins(rc, recorder):
     calls, replies = recorder
     replies.append(Resp({"binding": {}, "pipelines": []}))

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.45.1 — 2026-11-28
+
+### Fixed
+- `gitlab vars set --file --stdin` keeps the value byte for byte. It used to strip the final newline,
+  which makes an SSH private key unloadable on the runner (`error in libcrypto`).
+
+### Changed
+- Releases publish to GitHub from CI on every `v*` tag (`GITHUB_DEPLOY_KEY` is no longer a protected
+  variable, so unprotected tags get it). The registry upload uses `--skip-existing`, so re-running a
+  tag pipeline is harmless.
+
 ## 0.45.0 — 2026-11-28
 
 ### Added

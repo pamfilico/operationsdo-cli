@@ -498,7 +498,11 @@ def vars_set(key, value, from_stdin, masked, protected, raw, file_type, scope, d
              ref, api, as_json):
     """Create or update KEY."""
     if from_stdin:
-        value = sys.stdin.read().rstrip("\n")
+        value = sys.stdin.read()
+        # A FILE variable is written to disk byte for byte by the runner: an SSH private key without
+        # its final newline fails to load ("error in libcrypto"). Only plain values lose the newline.
+        if not file_type:
+            value = value.rstrip("\n")
     if value is None:
         raise click.UsageError("give VALUE or --stdin")
     result = api.sdk.gitlab.variables.set(
