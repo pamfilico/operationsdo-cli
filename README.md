@@ -1647,6 +1647,16 @@ to this app's containers.
 
 ## `operationsdo run --<section>` — local stacks from the rc
 
+> `--built-frontend` runs the frontend's **production image** (`next build` + `next start`) instead of
+> `next dev` — pages in ~0.1 s instead of 30–90 s; `--down` / `--clean-built` remove what it built
+> (label-scoped, named volumes untouched). Details: [docs/specs/run-built-frontend.md](docs/specs/run-built-frontend.md).
+>
+> ```bash
+> operationsdo run --staging-local -d --built-frontend
+> operationsdo run --dev --built-frontend=web
+> operationsdo run --clean-built [--all-projects]
+> ```
+
 One rc describes every environment as a section; `run` brings any of them up **on this machine**
 with the repo's compose files. No `.env` files: the section's values are exported into the
 `docker compose` process, where the compose files' `${VAR:-default}` interpolation reads them.

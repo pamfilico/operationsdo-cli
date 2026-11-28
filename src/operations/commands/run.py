@@ -52,6 +52,7 @@ from pathlib import Path
 import click
 
 from operations.config import LOCAL_ONLY_KEYS
+from operations.commands import run_built
 
 #: Flag spellings that are not literally the section name.
 SECTION_ALIASES = {
@@ -289,7 +290,8 @@ def resolve(rc: Path, section: str, *, is_example: bool, port_suffix: str = "") 
         hosts = [local_domain, f"api.{local_domain}"]
     return RunPlan(rc=rc, section=section, is_example=is_example, root=repo_root(rc),
                    compose_files=compose_files, env=env, hosts=hosts, inherit=inherit,
-                   control={k: raw[k] for k in ("DEVMAIL_COMPOSE",) if raw.get(k)},
+                   control={k: raw[k] for k in ("DEVMAIL_COMPOSE", "BUILT_FRONTENDS", "BUILT_FRONTEND_NODE_OPTIONS",
+                                                 "RUN_BUILD_CACHE_MAX") if raw.get(k)},
                    rewritten=sorted(rewritten), notes=notes)
 
 
@@ -505,7 +507,21 @@ def split_names(names: list[str], rc_stems: set[str]) -> tuple[str | None, str |
     return app, section
 
 
-@click.command("run", context_settings={"ignore_unknown_options": True, "allow_extra_args": True})
+class _RunCommand(click.Command):
+    """``--built-frontend`` takes its service list ONLY as ``--built-frontend=a,b``: a bare
+    ``--built-frontend`` followed by another flag (``--built-frontend -d``) must stay a bare flag."""
+
+    def parse_args(self, ctx, args):
+        out = []
+        for arg in args:
+            if arg.startswith("--built-frontend="):
+                out += ["--built-frontend", "--built-frontend-only", arg.split("=", 1)[1] or "*"]
+            else:
+                out.append(arg)
+        return super().parse_args(ctx, out)
+
+
+@click.command("run", cls=_RunCommand, context_settings={"ignore_unknown_options": True, "allow_extra_args": True})
 @click.option("--logs", is_flag=True, help="Up detached, then follow logs (Ctrl-C leaves it running).")
 @click.option("-d", "--detach", is_flag=True, help="Up detached and return.")
 @click.option("--skip-rebuild", "--no-rebuild", "skip_rebuild", is_flag=True,
@@ -513,9 +529,17 @@ def split_names(names: list[str], rc_stems: set[str]) -> tuple[str | None, str |
 @click.option("--down", is_flag=True, help="Tear the stack down (compose down --remove-orphans).")
 @click.option("--print-env", is_flag=True, help="Print what compose would see (secrets masked) and exit.")
 @click.option("--no-hosts", is_flag=True, help="Do not touch /etc/hosts.")
+@click.option("--built-frontend", "built_flag", is_flag=True,
+              help="Run the frontend(s) from their PRODUCTION image (next build + start) instead of `next dev`. "
+                   "`--built-frontend=a,b` limits it to those services. Opt-in, dev only.")
+@click.option("--built-frontend-only", "built_only", default=None, hidden=True)
+@click.option("--clean-built", is_flag=True,
+              help="Remove --built-frontend leftovers (containers, images, override, bounded build cache) and exit.")
+@click.option("--all-projects", is_flag=True, help="With --clean-built: every project's leftovers, not just this one.")
 @click.argument("args", nargs=-1, type=click.UNPROCESSED)
 @click.pass_context
-def run_cmd(ctx, logs, detach, skip_rebuild, down, print_env, no_hosts, args):
+def run_cmd(ctx, logs, detach, skip_rebuild, down, print_env, no_hosts, built_flag, built_only, clean_built,
+            all_projects, args):
     """Run the app locally from an rc section: operationsdo run --dev | --staging-local | --<section>.
 
     No .env files: the section's COMPOSE_FILE says what to run, its
@@ -525,6 +549,7 @@ def run_cmd(ctx, logs, detach, skip_rebuild, down, print_env, no_hosts, args):
     """
     obj = ctx.find_object(dict) or {}
     dry_run = obj.get("dry_run", False)
+    built = (built_only or "*") if (built_flag or built_only) else None
     names, passthrough = parse_flags(list(args))
     _, real, examples = find_rcs(Path.cwd())
     stems = {_stem(p) for p in real + examples}
@@ -547,9 +572,22 @@ def run_cmd(ctx, logs, detach, skip_rebuild, down, print_env, no_hosts, args):
         click.echo(f"# {label}\n# compose: {' '.join(plan.compose_files)}")
         for key in sorted(plan.env):
             click.echo(f"{key}={mask(key, plan.env[key])}")
+        if built:
+            cfg = compose.config()
+            fronts = _built_plan(plan, cfg, built)
+            click.echo(f"# --built-frontend override ({len(fronts)} service(s)):")
+            text = run_built.render_override(_project(plan, cfg), fronts)
+            for line in text.splitlines():
+                key, _, value = line.partition(":")
+                click.echo(f"{key}:{mask(key.strip(), value)}" if _ else line)
+        return
+    if clean_built:
+        _built_cleanup(plan, None if all_projects else _project(plan, compose.config()), dry_run)
         return
     if down:
+        project = _project(plan, compose.config())
         compose.run("down", "--remove-orphans")
+        _built_cleanup(plan, project, dry_run)
         return
 
     click.echo(f"operationsdo run {label}")
@@ -582,6 +620,28 @@ def run_cmd(ctx, logs, detach, skip_rebuild, down, print_env, no_hosts, args):
     for host in plan.hosts:
         click.echo(f"  http://{host}{suffix}")
 
+    built_services: list[str] = []
+    if built:
+        # After the port pick: NEXT_PUBLIC_* are baked into the image, so they must carry the suffix.
+        cfg_now = compose.config()
+        project = _project(plan, cfg_now)
+        fronts = _built_plan(plan, cfg_now, built)
+        path = run_built.write_override(plan.root, project, run_built.render_override(project, fronts))
+        plan.compose_files = [*plan.compose_files, str(path.relative_to(plan.root))]
+        compose = Compose(plan, dry_run=dry_run)
+        built_services = [f.service for f in fronts]
+        for f in fronts:
+            click.echo(f"  built frontend: {f.service} ← {f.dockerfile} (production image {run_built.image_name(project, f.service)})")
+            if f.missing:
+                click.secho(f"    warning: no value for ARG {', '.join(f.missing)}", fg="yellow")
+        if not dry_run:
+            _docker("image", "prune", "-f", "--filter", run_built.label_filter(project))
+        if skip_rebuild:
+            stale = [f.service for f in fronts if _image_sha(run_built.image_name(project, f.service)) != f.args_sha]
+            if stale:
+                click.echo(f"  rebuilding {', '.join(stale)}: no image yet, or its build args changed")
+                compose.run("build", *stale)
+
     build = [] if skip_rebuild else ["--build"]
     if logs:
         compose.run("up", "-d", *build, *passthrough)
@@ -598,6 +658,10 @@ def run_cmd(ctx, logs, detach, skip_rebuild, down, print_env, no_hosts, args):
             compose.run("up", *build, *passthrough, check=False)
         except KeyboardInterrupt:
             pass
+        finally:
+            if built_services:  # foreground run is over: do not leave the built frontend behind
+                compose.run("rm", "-s", "-f", "-v", *built_services, check=False)
+                run_built.override_path(plan.root, _project(plan, compose.config())).unlink(missing_ok=True)
 
 
 def _remove_pinned(names: list[str], dry_run: bool) -> None:
@@ -617,3 +681,54 @@ def _check_ports(ports: list[str], ours: set[str], dry_run: bool) -> None:
         if holder:
             hint = f" — docker stop {holder}" if holder != "another process" else ""
             raise click.ClickException(f"host port {port} is already in use by {holder}{hint}")
+
+
+# ── --built-frontend ─────────────────────────────────────────────────────────────────────────────
+
+
+def _project(plan: RunPlan, cfg: dict) -> str:
+    return cfg.get("name") or plan.root.name
+
+
+def _built_plan(plan: RunPlan, cfg: dict, wanted: str) -> list[run_built.BuiltFrontend]:
+    try:
+        chosen = run_built.select(cfg, spec=plan.control.get("BUILT_FRONTENDS", ""), wanted=wanted, root=plan.root)
+    except (LookupError, ValueError) as exc:
+        raise click.UsageError(str(exc)) from None
+    node_options = plan.control.get("BUILT_FRONTEND_NODE_OPTIONS") or run_built.DEFAULT_NODE_OPTIONS
+    return run_built.plan_frontends(cfg, chosen, plan.env, node_options)
+
+
+def _image_sha(image: str) -> str:
+    return _docker("image", "inspect", "--format", f'{{{{index .Config.Labels "{run_built.SHA_LABEL}"}}}}', image)
+
+
+def _built_cleanup(plan: RunPlan, project: str | None, dry_run: bool) -> None:
+    """Label-scoped: containers (+ their anonymous volumes), images, override, bounded cache."""
+    flt = run_built.label_filter(project)
+    containers = [c for c in _docker("ps", "-aq", "--filter", flt).splitlines() if c]
+    images = sorted({i for i in _docker("images", "-q", "--filter", flt).splitlines() if i})
+    cache_max = plan.control.get("RUN_BUILD_CACHE_MAX") or run_built.DEFAULT_CACHE_MAX
+    before = _docker("system", "df", "--format", "{{.Type}}\t{{.Size}}")
+    for cmd in run_built.cleanup_commands(project, container_ids=containers, image_ids=images, cache_max=cache_max):
+        click.echo(f"$ {shlex.join(cmd)}", err=True)
+        if not dry_run:
+            subprocess.run(cmd, capture_output=True, text=True)
+    removed_files = []
+    for path in ([run_built.override_path(plan.root, project)] if project else
+                 list((plan.root / run_built.OVERRIDE_DIR).glob("*.built-frontend.yml"))):
+        if path.exists():
+            removed_files.append(path.name)
+            if not dry_run:
+                path.unlink()
+    who = project or "all projects"
+    click.echo(f"built-frontend cleanup ({who}): {len(containers)} container(s), {len(images)} image(s), "
+               f"{len(removed_files)} override file(s); build cache capped at {cache_max}. Named volumes untouched.")
+    if before and not dry_run:
+        click.echo("  docker disk (before → after):")
+        after = dict(line.split("\t", 1) for line in
+                     _docker("system", "df", "--format", "{{.Type}}\t{{.Size}}").splitlines() if "\t" in line)
+        for line in before.splitlines():
+            if "\t" in line:
+                kind, size = line.split("\t", 1)
+                click.echo(f"    {kind}: {size} → {after.get(kind, '?')}")

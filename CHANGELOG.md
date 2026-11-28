@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.45.0 — 2026-11-28
+
+### Added
+- `operationsdo run --built-frontend[=svc,…]`: run the frontend's **production image**
+  (`next build` + `next start`) on a local stack instead of `next dev` — opt-in, development only;
+  without the flag `run` is unchanged. A generated compose override (passed last) values every
+  Dockerfile `ARG` from the service's resolved env after the port pick, drops bind mounts and runs the
+  image's CMD. `--skip-rebuild` reuses the image when its build args are unchanged.
+- `--down` and `operationsdo run --clean-built [--all-projects]` remove what `--built-frontend`
+  built (label-scoped containers + their anonymous volumes, images, the override) and cap the BuildKit
+  cache (`RUN_BUILD_CACHE_MAX`, default 6GB). Named volumes are never touched.
+- rc keys (local-only): `BUILT_FRONTENDS`, `BUILT_FRONTEND_NODE_OPTIONS`, `RUN_BUILD_CACHE_MAX`.
+  Spec: `docs/specs/run-built-frontend.md`.
+
 ## 0.44.3 — 2026-11-28
 
 ### Changed

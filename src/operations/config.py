@@ -76,6 +76,11 @@ LOCAL_ONLY_KEYS = {
     "INHERIT",
     "HOSTS",
     "DEVMAIL_COMPOSE",
+    # `run --built-frontend` (docs/specs/run-built-frontend.md): which frontends to build, the build's
+    # Node heap, how much BuildKit cache cleanup keeps.
+    "BUILT_FRONTENDS",
+    "BUILT_FRONTEND_NODE_OPTIONS",
+    "RUN_BUILD_CACHE_MAX",
 }
 
 
