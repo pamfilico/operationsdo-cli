@@ -117,7 +117,7 @@ WEB_FACING_NAME_RE = re.compile(r"(frontend|nextjs|next|web)|(?:^|[-_])ui(?:$|[-
 # containers it spawns (`runner-<tok>-project-<id>-concurrent-N-…`). They are not
 # app containers — a CI job legitimately holds GITLAB_TOKEN and the whole rc,
 # which is the entire point of it. Scanning them says nothing about the app's
-# exposure. Relevant since `ops runner` puts CI on the deploy target.
+# exposure. Relevant since `operationsdo runner` puts CI on the deploy target.
 CI_RUNNER_NAME_RE = re.compile(r"(^|[-_])gitlab-runner|^runner-.+-project-\d+", re.I)
 
 

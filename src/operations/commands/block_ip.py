@@ -108,7 +108,7 @@ def run(ctx, ips: tuple[str, ...], persist: bool, unblock: bool, list_only: bool
         _, out, _ = ssh.run(show, stream=False)
     verb = "unblocked" if unblock else "blocked"
     if ips:
-        click.echo(f"✓ {verb}: {', '.join(ips)}" + ("  (persisted via ops-blocklist.service)" if persist else "  (NOT persisted — add --persist)"))
+        click.echo(f"✓ {verb}: {', '.join(ips)}" + ("  (persists across reboots)" if persist else "  (NOT persisted — add --persist)"))
     click.echo("current DROP rules:")
     for ln in out.strip().splitlines():
         click.echo(f"    {ln}")

@@ -48,7 +48,7 @@ PURPOSES = {
     "droplet": (("read_repository", "read_registry"), 90),
     # a local or CI build pushing images.
     "build": (("read_registry", "write_registry"), 1),
-    # `ops check-repo` / preflight reachability probes.
+    # `operationsdo check-repo` / preflight reachability probes.
     "check": (("read_repository",), 1),
 }
 

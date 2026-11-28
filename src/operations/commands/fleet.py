@@ -21,7 +21,7 @@ rc you pass with -c, same as `operationsdo api droplets list`), NOT from whateve
 this laptop: every droplet DO knows about is a row. Local rcs are only used to find the SSH
 credentials for each droplet (matched by public IP). A droplet with no matching rc is reported
 as UNMANAGED (we can't check it — and that itself is a finding); `off` droplets are listed but
-skipped. `--local-only` falls back to the pure rc discovery when the ops API is unreachable.
+skipped. `--local-only` falls back to the pure rc discovery when operations.do is unreachable.
 
     operationsdo -c <any rc with OPERATIONS_API_*> fleet   # DO inventory → verify + scan each active droplet
     operationsdo fleet --dir /path --checks ssh,containers,malware,nextjs --scan procs,conns,nextjs,env

@@ -13,7 +13,7 @@ import click
 #: what lets the existing files keep working untouched.
 RC_VERSION_DEFAULT = "0.1"
 
-#: What ``ops`` writes into new rc files.
+#: What ``operationsdo`` writes into new rc files.
 #:
 #: 0.2 adds two things 0.1 could not express:
 #:
@@ -41,7 +41,7 @@ LOCAL_ONLY_KEYS = {
     "DROPLET_IP",
     "DROPLET_USER",
     "DROPLET_PASSWORD",
-    # Which apt repository `ops setup` should install Docker from. Describes
+    # Which apt repository `operationsdo setup` should install Docker from. Describes
     # the HOST, not the app, so it must never reach the droplet's env file.
     "DROPLET_OS",
     "DROPLET_OS_CODENAME",
@@ -60,7 +60,7 @@ LOCAL_ONLY_KEYS = {
     "OPERATIONS_API_KEY",
     "OPERATIONS_API_URL",
     # Account-wide operations.do key with gitlab:write — manages GitLab connectors
-    # (`ops gitlab connectors`, `ops gitlab bind`). Orchestration only.
+    # (`operationsdo gitlab connectors`, `operationsdo gitlab bind`). Orchestration only.
     "OPERATIONS_GITLAB_API_KEY",
     "OPERATIONS_GITLAB_API_URL",
     "OPERATIONS_GITLAB_CLIENT",
@@ -138,7 +138,7 @@ def find_config(explicit_path: str | None = None, target: str = "production") ->
 
 
 #: SSH needs *a* credential, not a specific one. A droplet reached by key has
-#: no password — and after `ops harden` applies [[ssh]] disable_password, it
+#: no password — and after `operationsdo harden` applies [[ssh]] disable_password, it
 #: cannot have one. Requiring DROPLET_PASSWORD outright made a correctly
 #: hardened, key-only droplet unusable by every SSH command in this CLI.
 SSH_CREDENTIAL_KEYS = ("DROPLET_PASSWORD", "DROPLET_SSH_KEY_B64", "DROPLET_SSH_KEY_PATH")

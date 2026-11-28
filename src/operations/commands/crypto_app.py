@@ -338,7 +338,7 @@ def next_version(spec: str) -> str:
 # ── retiring a key ───────────────────────────────────────────────────────────
 #
 # Narrowing the ring is the ONLY genuinely dangerous move in this system, and
-# until now nothing refused it: an operator could edit the rc, `ops deploy`, and
+# until now nothing refused it: an operator could edit the rc, `operationsdo deploy`, and
 # make a database unreadable with no check anywhere in the path.
 #
 # Two independent things must be clear before a key can go:

@@ -1,6 +1,6 @@
 """`operationsdo run --<section>` — bring up a LOCAL compose stack from one section of the rc.
 
-Replaces every repo's ``upbuild.sh`` and its ``.env.dev-*`` files. The rc already describes each
+The rc already describes each
 environment as a section (``[production]``, ``[development]``); ``run`` treats any of them as a way
 to run the app on this machine:
 
@@ -14,7 +14,7 @@ to run the app on this machine:
 
 Flag → section: ``--dev`` = ``[development]``, ``--prod`` = ``[production]``, ``--stagging`` =
 ``--staging``; any other ``--<name>`` is ``[<name>]``. With several rcs under devops/operationsdo/,
-``--<rc stem>`` picks one (``--core`` → core.operationsdorc), exactly like upbuild's app flags.
+``--<rc stem>`` picks one (``--core`` → core.operationsdorc).
 
 Keys ``run`` reads from the section (never passed on as env — see LOCAL_ONLY_KEYS):
 
@@ -518,7 +518,7 @@ def split_names(names: list[str], rc_stems: set[str]) -> tuple[str | None, str |
 def run_cmd(ctx, logs, detach, skip_rebuild, down, print_env, no_hosts, args):
     """Run the app locally from an rc section: operationsdo run --dev | --staging-local | --<section>.
 
-    Replaces upbuild.sh and the .env.dev-* files. The section's COMPOSE_FILE says what to run, its
+    No .env files: the section's COMPOSE_FILE says what to run, its
     values reach compose through the environment (nothing on disk), APP_DOMAIN's names are added to
     /etc/hosts (macOS asks for your password in a dialog). INHERIT = production pulls the production
     values in and rewrites their URLs to the section's .local domain. Default section: development.

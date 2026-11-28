@@ -4,7 +4,7 @@ Why this is not just ``operationsdo do databases``-style API calls
 -----------------------------------------------
 Spaces is two APIs wearing one name. The **keys** live in DigitalOcean's own v2
 API (``/v2/spaces/keys``), authenticated with the same token as every other
-``ops`` command. The **buckets** do not exist there at all — they are S3, spoken
+``operationsdo`` command. The **buckets** do not exist there at all — they are S3, spoken
 over ``https://<region>.digitaloceanspaces.com`` and signed with a Spaces access
 key, which is a different credential entirely.
 
@@ -367,7 +367,7 @@ def create_space(ctx, name, region, key_name, no_key, yes, as_json):
     """Create a Spaces bucket and a key scoped to it, and nothing else.
 
     \b
-      operationsdo do spaces create ops --region fra1
+      operationsdo do spaces create myapp-assets --region fra1
 
     Prints the scoped key and secret ONCE — DigitalOcean will not show the
     secret again. A Space bills at a flat monthly rate whether or not you put
@@ -671,8 +671,8 @@ def get_object(ctx, bucket, key, region, out_path, access_key, secret_key):
     """Download one object.
 
     \b
-      operationsdo do spaces get ops backups/.../2026-09-05.sql.gz
-      operationsdo do spaces get ops <key> --out /tmp/restore.sql.gz
+      operationsdo do spaces get myapp-assets backups/.../2026-09-05.sql.gz
+      operationsdo do spaces get myapp-assets <key> --out /tmp/restore.sql.gz
 
     Streams to disk rather than into memory, because the things worth pulling
     out of a backup bucket are the large ones. It writes to a .part file and
@@ -759,9 +759,9 @@ def rotate_spaces_key(ctx, bucket, name, permission, keep_old, yes, as_json):
     revoked, so update the consumers before you run this without --keep-old.
 
     \b
-      operationsdo do spaces key-rotate --bucket ops --keep-old   # get the new one
+      operationsdo do spaces key-rotate --bucket myapp-assets --keep-old   # get the new one
       # ... update the rc / CI variables / the app's storage endpoint ...
-      operationsdo do spaces key-rotate --bucket ops              # and cut the old one
+      operationsdo do spaces key-rotate --bucket myapp-assets              # and cut the old one
     """
     client = client_from_ctx(ctx)
     existing = [

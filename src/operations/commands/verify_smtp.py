@@ -8,7 +8,7 @@ into. It had no key, no fail2ban, no ufw and root password SSH; after hardening 
 key-only SSH) the operator rightly asked "prove you did not break mail". Port 25 cannot be probed
 from a laptop (most ISPs block it) nor from another DigitalOcean droplet (DO blocks outbound 25),
 so the only honest liveness probe runs **on the droplet itself against its own PUBLIC IP** — that
-still traverses the published-port DNAT and the host firewall — plus DNS resolved from where `ops`
+still traverses the published-port DNAT and the host firewall — plus DNS resolved from where `operationsdo`
 runs. This check does exactly that:
 
   • DNS: MX of ACCEPTED_DOMAIN → SMTP_BANNER_HOSTNAME → A == DROPLET_IP  (from the operator side)

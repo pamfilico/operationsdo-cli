@@ -119,7 +119,7 @@ def run(ssh, config, **kwargs):
          f'{repo_url} {codename} stable" > /etc/apt/sources.list.d/docker.list'),
         ("Updating package index",
          "apt-get update -qq"),
-        # docker-compose-plugin is NOT optional: ops speaks `docker compose`, not
+        # docker-compose-plugin is NOT optional: operationsdo speaks `docker compose`, not
         # the standalone `docker-compose`, everywhere that matters (deploy,
         # rollout, restart, status). It arrives as a Recommends of docker-ce, so
         # omitting it worked by accident — name it so an --no-install-recommends

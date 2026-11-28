@@ -3,12 +3,12 @@
 Companion to :class:`~operations.api_client.OpsApiClient`. That one talks to the
 operations.do SDK (``/api/v1/sdk/*``), which fronts droplets and DNS. Some
 resources have no SDK endpoint — App Platform and managed databases among them —
-and those are the last things ``ops`` used to shell out to ``doctl`` for.
+and those are the last things ``operationsdo`` used to shell out to ``doctl`` for.
 
 ``doctl`` is itself only a client for this API, so rather than depend on an
 external binary (and on whoever ran ``doctl auth init`` on that machine), the
 commands that need those resources use this client directly. That keeps every
-`ops` command self-contained, scriptable from CI, and authenticated from the same
+`operationsdo` command self-contained, scriptable from CI, and authenticated from the same
 ``.operationsdorc`` as everything else.
 
 Token resolution (2026-11-27: the rc no longer carries a DigitalOcean token — operations.do holds

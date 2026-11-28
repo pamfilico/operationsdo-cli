@@ -14,7 +14,7 @@ operations.do key:
     operationsdo gitlab branches list | create NAME | rm NAME
 
 Managing the connectors themselves — and binding a client to one — is account-wide and needs a key
-carrying ``gitlab:write`` (``OPERATIONS_GITLAB_API_KEY``, kept in the ops repo's own rc only):
+carrying ``gitlab:write`` (``OPERATIONS_GITLAB_API_KEY``, kept in the operations.do repo's own rc only):
 
     operationsdo gitlab connectors add personal --token-stdin
     operationsdo gitlab connectors project-create personal pamfilico/agora      # find-or-create, private
@@ -330,7 +330,7 @@ def _unbound(binding: dict) -> str | None:
     """Why a binding cannot be used, with the command that fixes it — or None when it can."""
     slug = (binding.get("client") or {}).get("slug") or "<client>"
     bind = (f"operationsdo gitlab bind {slug} --connector <name> --project <group/repo>  "
-            "(needs a gitlab:write key, e.g. from the ops repo)")
+            "(needs an operations.do key with gitlab:write)")
     if binding.get("bound") is False or not binding.get("connector"):
         hint = (f"\n  suggested project (from the rc sync): {binding['suggested_project']}"
                 if binding.get("suggested_project") else "")
@@ -910,7 +910,7 @@ def adopt(files, yes, api, as_json):
     binding = api.sdk.gitlab.bindings.get(client=client)
     if not binding.get("bound"):
         raise click.ClickException(
-            f"Client {client!r} has no GitLab connector yet. From the ops repo run:\n"
+            f"Client {client!r} has no GitLab connector yet. With a gitlab:write key, run:\n"
             f"    operationsdo gitlab bind {client} --connector <name> --project <path>")
     click.echo(f"✓ bound: {binding['client']['slug']} → {binding['project_path']}"
                + (f" (via {binding['inherited_from']})" if binding.get("inherited_from") else ""))

@@ -43,7 +43,7 @@ from operations.config import (
 )
 
 #: Keys whose values must never be printed, even truncated. An rc's whole
-#: problem is that it is full of credentials; `ops rc show` is an inventory of
+#: problem is that it is full of credentials; `operationsdo rc show` is an inventory of
 #: WHICH keys exist, never of what they are set to.
 _SECRET_HINTS = ("TOKEN", "PASSWORD", "SECRET", "KEY", "PAT", "CREDENTIAL", "URI", "DSN")
 

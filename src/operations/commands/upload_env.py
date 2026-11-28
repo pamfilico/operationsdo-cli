@@ -85,7 +85,7 @@ def run(ssh, config, **kwargs):
 
     # Lock down perms: this file holds every prod secret. SFTP creates it world-readable (644)
     # by default; force 600 so only root (which the docker daemon runs as, and which reads it for
-    # env_file:) can read it. Keeps the `ops harden [[secrets]]` baseline from being undone by deploys.
+    # env_file:) can read it. Keeps the `operationsdo harden [[secrets]]` baseline from being undone by deploys.
     ssh.run(f"chmod 600 {remote_path}", stream=False)
 
     fe_content, kept, dropped = frontend_env(env_content, config)

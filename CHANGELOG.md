@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.44.3 — 2026-11-28
+
+### Changed
+- README: macOS install with pipx, a quick start, every command namespace, examples on SSH keys
+  and namespaced commands; project-specific material removed.
+- Help texts name only `operationsdo`. `--timing` honours `OPERATIONSDO_TIMING_LOG`.
+
 ## 0.44.2 — 2026-11-28
 
 First public release.

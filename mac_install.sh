@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# Install the operationsdo CLI globally on macOS/Linux with pipx, from this checkout.
+# Install the operationsdo CLI on macOS with pipx, from this checkout.
 #
-# pipx, not uv or Poetry: the rest of this fleet is Poetry-based, and Poetry has no
-# equivalent of a global tool install (it manages per-project virtualenvs). pipx puts
-# `operationsdo` on PATH in its own isolated venv, which is exactly what a CLI wants.
+# pipx puts `operationsdo` on PATH in its own isolated virtualenv, which is what a CLI wants.
 #
 #   ./mac_install.sh     install, or upgrade in place after `git pull`
 #

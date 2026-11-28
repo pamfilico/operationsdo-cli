@@ -224,10 +224,10 @@ def runner_logs_cmd(ctx, since, job_id, via, api_url, as_json):
 
     Use it when GitLab answers 429 (rate limited) or to see which runner took which job:
 
-        ops -c devops/operationsdo/cirunner1.operationsdorc gitlab runner logs          # that box, over SSH
-        ops -c <any rc> gitlab runner logs --via api                                     # every machine operations.do manages
-        ops -c <rc> gitlab runner logs --since 3h
-        ops -c <rc> gitlab runner logs --job 18329466202                                 # everything logged for one job
+        operationsdo -c devops/operationsdo/cirunner1.operationsdorc gitlab runner logs          # that box, over SSH
+        operationsdo -c <any rc> gitlab runner logs --via api                                     # every machine operations.do manages
+        operationsdo -c <rc> gitlab runner logs --since 3h
+        operationsdo -c <rc> gitlab runner logs --job 18329466202                                 # everything logged for one job
 
     One line per job: when the runner received it, which runner, job and pipeline ids, project,
     status (running / succeeded / FAILED / canceled) and how long it took. A job's NAME

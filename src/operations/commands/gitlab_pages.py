@@ -190,7 +190,7 @@ def site_url(api, ref: str, published: dict | None) -> str | None:
     return url.rstrip("/") + "/" if url else None
 
 
-# ── ops gitlab pages ──────────────────────────────────────────────────────────
+# ── operationsdo gitlab pages ──────────────────────────────────────────────────────────
 
 @click.group("pages")
 def pages_group():
@@ -429,7 +429,7 @@ def pages_unpublish(yes, ref, api, as_json):
     click.echo(click.style("✓ ", fg="green") + "Pages site removed")
 
 
-# ── ops gitlab pages storybook ────────────────────────────────────────────────
+# ── operationsdo gitlab pages storybook ────────────────────────────────────────────────
 
 def dirs_value(apps: dict[str, str]) -> str:
     return " ".join(f"{a}={apps[a]}" for a in apps)

@@ -58,7 +58,7 @@ def _preflight_kwargs(ctx, **extra):
 @click.option(
     "--timing",
     is_flag=True,
-    help="Log per-phase durations to console and .ops-deploy-timing.ndjson (or OPS_TIMING_LOG).",
+    help="Log per-phase durations to the console and a timing log (path: OPERATIONSDO_TIMING_LOG).",
 )
 @click.option("--preflight", is_flag=True, help="Run preflight checks before the command.")
 @click.pass_context
@@ -114,7 +114,7 @@ cli.add_command(client_group)
 cli.add_command(gitlab_group)
 # One app by its operations.do identity: operationsdo app <client> <subapp> logs --prod|--dev
 cli.add_command(digitalocean_group)
-# Local stacks from rc sections: operationsdo run --dev | --staging-local (replaces upbuild.sh)
+# Local stacks from rc sections: operationsdo run --dev | --staging-local
 cli.add_command(run_cmd)
 # Which CI/CD steps this project runs — the rc's optional [cicd] section
 cli.add_command(cicd_group)
@@ -251,7 +251,6 @@ def cmd_rotate_env(ctx, key, value, generate, also, upload, do_deploy, do_verify
 
     `operationsdo stack rotate-env NEXTAUTH_SECRET_CORE --generate 48`, or `operationsdo stack rotate-env EMAIL_SERVER_PASSWORD_CORE
     '<new>' --also EMAIL_SERVER_PASSWORD_CRAWLERAPP`. Backs the rc up first; never prints the value.
-    Born from the 2026-08-16 incident (see module docstring for the ordering traps it avoids).
     """
     rotate_env.run(ctx, key, value, generate, also, upload, do_deploy, do_verify)
 
@@ -277,7 +276,7 @@ def cmd_mask_vars(ctx, groups, include_project, protect):
 
 @cli.command("block-ip")
 @click.argument("ips", nargs=-1)
-@click.option("--persist", is_flag=True, help="Also persist via /etc/ops/blocklist.txt + ops-blocklist.service.")
+@click.option("--persist", is_flag=True, help="Also persist across reboots (a systemd unit on the droplet re-applies the list).")
 @click.option("--unblock", is_flag=True, help="Remove the rules (and the list entry).")
 @click.option("--list", "list_only", is_flag=True, help="Show current DROP rules only.")
 @click.pass_context
@@ -1052,7 +1051,7 @@ def cmd_protect_branch(ctx, branch, check):
 def cmd_compare_var(ctx, directory):
     """Compare each upserted *.operationsdorc against its GitLab File variable (drift check).
 
-    For each rc file, the ops backend fetches the GitLab File variable (SUITE_OPERATIONSDORC, ...)
+    For each rc file, the operations.do backend fetches the GitLab File variable (SUITE_OPERATIONSDORC, ...)
     and diffs it against the local file. Prints in-sync / drift per file and exits 1 if any drift.
     """
     drift = compare_var.run(directory, target=ctx.obj["target"])
@@ -1162,8 +1161,8 @@ def cmd_init(ctx, gitlab_token):
 
 
 # --------------------------------------------------------------------------- #
-# runner — moved under `ops gitlab runner` (operations.commands.gitlab_runner);
-# `ops runner …` stays as a hidden alias for one release.
+# runner — moved under `operationsdo gitlab runner` (operations.commands.gitlab_runner);
+# `operationsdo runner …` stays as a hidden alias for one release.
 # --------------------------------------------------------------------------- #
 cli.add_command(runner_alias)
 

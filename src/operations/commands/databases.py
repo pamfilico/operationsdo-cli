@@ -521,8 +521,8 @@ def list_pools(ctx, cluster, as_json):
 def create_pool(ctx, cluster, pool_name, db_name, db_user, size, mode, as_json):
     """Create a connection pool in front of one database.
 
-        operationsdo do databases pool-create pgcluster1 --name leadsprod-pool \
-            --db leadsprod --user adsapp --size 12
+        operationsdo do databases pool-create pgcluster1 --name appdb-pool \
+            --db appdb --user adsapp --size 12
 
     The URI it returns differs from the direct one in two ways that catch people out: a
     different PORT, and the POOL NAME in place of the database name. Point the app at it — but
@@ -745,7 +745,7 @@ def create_user(ctx, cluster, user_name, db_name, owner_role, reassign, show_pas
     """Create a database user and print the grants it needs to run migrations.
 
         operationsdo do databases user-create pgcluster1 --name adsapp_core \
-            --db leadsprod --owner-role adsapp
+            --db appdb --owner-role adsapp
 
     Creates the login role through the DigitalOcean API, then prints the SQL to run as the
     cluster admin. The SQL is printed rather than executed because granting rights on a live

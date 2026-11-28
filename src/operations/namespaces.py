@@ -1,6 +1,6 @@
 """Noun-first command namespaces, with every old flat name kept working.
 
-The CLI grew as ~60 top-level verbs (`ops verify`, `ops sync`, `ops ping`) that never
+The CLI grew as ~60 top-level verbs (`operationsdo verify`, `operationsdo sync`, `operationsdo ping`) that never
 said WHAT they act on. They now live under a noun:
 
     operationsdo droplet verify     the rc's droplet: health, access, hardening, logs
@@ -14,7 +14,7 @@ said WHAT they act on. They now live under a noun:
 
 BACKWARDS COMPATIBLE: each old flat name is still registered — as a hidden alias of the
 very same Command (same params, same callback), so rcs, CI jobs and skills that say
-`ops verify` keep working unchanged. Using an old name prints one line to stderr naming
+`operationsdo verify` keep working unchanged. Using an old name prints one line to stderr naming
 the new path; set OPERATIONSDO_NO_RENAME_HINT=1 to silence it.
 
 `operationsdo` is the name; `ops` is the old one and still installed (pyproject.toml).

@@ -42,7 +42,7 @@ def _api_base(config: dict, override: str | None = None) -> str:
     ).removesuffix("/api/v1") + "/api/v1"
 
 
-#: The rc identifies the client it belongs to. CI runs `ops client pull` inside
+#: The rc identifies the client it belongs to. CI runs `operationsdo client pull` inside
 #: a repo with no idea which client that repo is, and hardcoding the slug into
 #: every .gitlab-ci.yml is the kind of duplication that goes stale silently.
 #:

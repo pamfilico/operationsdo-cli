@@ -34,7 +34,7 @@ def _default_key_path(config_path: Path) -> Path:
 
 def _resolve_key_path(kp: Path, rc_path: Path) -> Path:
     """A relative DROPLET_SSH_KEY_PATH (e.g. `devops/operationsdo/keys/x.pem`) is relative to the
-    *project* that owns the rc, not to wherever `ops` happens to be invoked from. Try cwd first,
+    *project* that owns the rc, not to wherever `operationsdo` happens to be invoked from. Try cwd first,
     then walk up from the rc's directory and use the first location whose parent dir exists
     (2026-08-16: `--regenerate` run from another cwd wrote the new key into the wrong repo)."""
     if kp.is_absolute():

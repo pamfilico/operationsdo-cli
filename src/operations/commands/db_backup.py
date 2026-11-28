@@ -10,8 +10,8 @@ actually restored at least once.
 
 So this command pulls a dump **down to the machine you run it on**::
 
-    operationsdo do databases backup pgcluster1 --db leadsprod            # dump to ./backups/...
-    operationsdo do databases backup pgcluster1 --db leadsprod --verify   # ...and prove it restores
+    operationsdo do databases backup pgcluster1 --db appdb            # dump to ./backups/...
+    operationsdo do databases backup pgcluster1 --db appdb --verify   # ...and prove it restores
 
 Credentials are resolved from the DigitalOcean API (the same token every other
 ``operationsdo do databases`` command uses), so there is nothing to paste and no password on the
@@ -727,8 +727,8 @@ def backup_command(ctx, target, uri, database, db_user, out_root, fmt, schemas, 
     pass --uri instead for any other PostgreSQL server.
 
     \b
-      operationsdo do databases backup pgcluster1 --db leadsprod
-      operationsdo do databases backup pgcluster1 --db leadsprod --verify
+      operationsdo do databases backup pgcluster1 --db appdb
+      operationsdo do databases backup pgcluster1 --db appdb --verify
       operationsdo do databases backup --uri postgresql://user:pass@localhost:5432/mydb
 
     The source is only ever read from.

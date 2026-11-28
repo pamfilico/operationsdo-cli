@@ -1,6 +1,6 @@
 """Where an operations.do endpoint lives — domain namespace first, legacy second.
 
-The ops backend groups its routes into domains (`app/domains/`) and mounts each
+The operations.do backend groups its routes into domains (`app/domains/`) and mounts each
 family TWICE: at the legacy URL it always had, and at a domain-prefixed twin.
 `/user/clients/keys/audit` is also `/do/crypto/audit`.
 

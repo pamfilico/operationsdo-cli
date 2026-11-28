@@ -7,7 +7,7 @@ client — so on a project rc it answers ``403 Insufficient scope`` for anything
 account-wide. These commands use the account's own DigitalOcean token from ``doctl`` / the environment (the same one
 behind ``operationsdo do databases`` and ``operationsdo do apps``), so they see the whole fleet and can create.
 
-Creating a droplet is the one ``ops`` command that starts a recurring bill, so it
+Creating a droplet is the one ``operationsdo`` command that starts a recurring bill, so it
 confirms by default, prints the monthly price before asking, and refuses to make a
 second droplet with a name that already exists — a duplicate name is almost always a
 re-run of a command that already worked, and paying twice for that is a bad way to

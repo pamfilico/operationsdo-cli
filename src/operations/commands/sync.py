@@ -78,7 +78,7 @@ def run(ssh, config, registry=False, keep_running=False, **kwargs):
         #
         # This used to be a bare `docker ps -aq | xargs docker rm -f`, i.e. every
         # container on the host. That was survivable while CI ran on GitLab's
-        # infrastructure. It is not survivable once `ops runner` puts the runner
+        # infrastructure. It is not survivable once `operationsdo runner` puts the runner
         # ON the droplet: the deploy deletes the runner and its own job container
         # mid-flight, dies before `compose up`, and leaves the stack down with no
         # CI left to fix it. Observed on adsapp 2026-08-26 — a full production

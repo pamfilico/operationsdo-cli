@@ -403,7 +403,7 @@ def remove(ssh, config: dict, runner_cfg: dict | None = None,
 #: its runner was removed, on a 96 GB disk that was 69% full and whose
 #: crawlerapp_backend health check was timing out.
 #:
-#: Deliberately NOT `ops cleanup`, which stops and removes every container and
+#: Deliberately NOT `operationsdo cleanup`, which stops and removes every container and
 #: image — correct before a redeploy, catastrophic on a box that is serving
 #: traffic right now. This one is safe to run on live production:
 #:

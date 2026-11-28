@@ -33,8 +33,8 @@ def init(
     _run_id = run_id or f"deploy-{uuid.uuid4().hex[:8]}"
     if log_path:
         _log_path = Path(log_path)
-    elif os.environ.get("OPS_TIMING_LOG"):
-        _log_path = Path(os.environ["OPS_TIMING_LOG"])
+    elif os.environ.get("OPERATIONSDO_TIMING_LOG") or os.environ.get("OPS_TIMING_LOG"):
+        _log_path = Path(os.environ.get("OPERATIONSDO_TIMING_LOG") or os.environ["OPS_TIMING_LOG"])
     else:
         _log_path = Path.cwd() / ".ops-deploy-timing.ndjson"
     if enabled:

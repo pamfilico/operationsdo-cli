@@ -1,7 +1,7 @@
 """Compare each upserted *.operationsdorc File variable against the local file (drift check).
 
 Symmetric with ``upsert-var``: for every ``devops/operationsdo/*.operationsdorc`` it computes the
-same project id + variable name, then asks the ops backend (``POST /sdk/env/compare``) to fetch that
+same project id + variable name, then asks the operations.do backend (``POST /sdk/env/compare``) to fetch that
 GitLab File variable and diff it against the local file contents. The backend has no GitLab creds of
 its own, so the rc's ``GITLAB_TOKEN`` is passed through; the backend endpoint is reached with the
 rc's ``OPERATIONS_API_URL`` / ``OPERATIONS_API_KEY``.
@@ -69,7 +69,7 @@ def run(directory="devops/operationsdo", target="production"):
         if not api_url or not api_key:
             click.echo(
                 f"  SKIP {path.name}: OPERATIONS_API_URL / OPERATIONS_API_KEY required "
-                "(the compare runs through the ops backend)", err=True,
+                "(the compare runs through the operations.do backend)", err=True,
             )
             continue
 

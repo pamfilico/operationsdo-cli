@@ -135,7 +135,7 @@ def check_local(rc: Path, root: Path) -> tuple[list[tuple[str, str, str]], dict]
         else:
             add(OK, "[staging-local]")
         if "security" not in sections:
-            add(WARN, "[security]", "no [security]: `ops harden` / `ops verify security` have nothing to apply")
+            add(WARN, "[security]", "no [security]: `operationsdo harden` / `operationsdo verify security` have nothing to apply")
     fill = sorted({f"[{s}] {k}" if s != p.default_section else k
                    for s in [p.default_section, *sections] for k, v in (p[s].items() if s in p else [])
                    if "__FILL_ME" in (v or "") and (s == p.default_section or k not in p.defaults())})
@@ -155,7 +155,7 @@ def check_local(rc: Path, root: Path) -> tuple[list[tuple[str, str, str]], dict]
         add(FAIL, "client named", "neither OPERATIONS_CLIENT_ID in [DEFAULT] nor `client =` in [app]")
     elif not client_id:
         add(WARN, "OPERATIONS_CLIENT_ID", f"[app] says client = {app_client}, but [DEFAULT] has no OPERATIONS_CLIENT_ID "
-                                          "(ops gitlab / client commands cannot tell which client this is)")
+                                          "(operationsdo gitlab / client commands cannot tell which client this is)")
     elif app_client and not _uuid_like(client_id) and client_id != app_client:
         add(FAIL, "client agrees", f"OPERATIONS_CLIENT_ID = {client_id} but [app] client = {app_client}")
     else:

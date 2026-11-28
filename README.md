@@ -7,74 +7,76 @@
 <p align="center"><a href="https://operations.do">operations.do</a> · <strong>One command line for deploying, hardening and running your servers — driven by one <code>.operationsdorc</code> per project.</strong></p>
 
 <p align="center">
-  <img alt="version: 0.44.2" src="https://img.shields.io/badge/version-0.44.2-00D26A?labelColor=0E1217">
+  <img alt="version: 0.44.3" src="https://img.shields.io/badge/version-0.44.3-00D26A?labelColor=0E1217">
   <img alt="python: 3.10+" src="https://img.shields.io/badge/python-3.10%2B-00D26A?labelColor=0E1217">
-  <img alt="operations.do: CLI" src="https://img.shields.io/badge/operations.do-CLI-00D26A?labelColor=0E1217">
+  <img alt="platform: macOS" src="https://img.shields.io/badge/platform-macOS-00D26A?labelColor=0E1217">
   <img alt="license: MIT" src="https://img.shields.io/badge/license-MIT-00D26A?labelColor=0E1217">
 </p>
 
-A single command-line tool for deploying and managing remote servers. Replaces scattered deployment scripts with one unified interface powered by a per-project `.operationsdorc` config file.
+`operationsdo` is the command line for [operations.do](https://operations.do). It deploys a docker
+compose app to a DigitalOcean droplet, hardens and verifies that droplet, and manages DNS, GitLab CI
+and the app's operations.do client — all from one `.operationsdorc` file in the project. Compose
+files, env files, deploy paths and service names are all configurable; nothing is tied to one project.
 
-The tool is **docker compose agnostic** — compose file names, env file names, deploy paths, service definitions, and volume names are all configurable. Nothing is hardcoded to a specific project.
+## Installation (macOS)
 
-It is also **`doctl`-free**. Everything a deployment or a migration needs from
-DigitalOcean is a first-class `operationsdo` command: droplets and DNS through the
-operations.do SDK, and App Platform (`operationsdo do apps`) plus managed databases
-(`operationsdo do databases`) straight through the DigitalOcean v2 API — which is all `doctl` ever
-did. One tool, one config file, one auth story, and it works on a CI runner where
-nobody has run `doctl auth init`.
-
-## Requirements
-
-- Python 3.10+
-- `git` — the CLI and its one non-PyPI dependency, the
-  [operations.do SDK](https://github.com/pamfilico/operationsdo-sdk-python), are installed from their
-  public GitHub release tags
-- [pipx](https://pipx.pypa.io) for the global install (`brew install pipx && pipx ensurepath`)
-
-## Installation
-
-The source is public on GitHub: <https://github.com/pamfilico/operationsdo-cli>. It is **not on
-PyPI** (or any other package index) yet — install it from GitHub.
-
-### Global install (recommended)
+The CLI is tested on **macOS**. It is installed from GitHub with [pipx](https://pipx.pypa.io); it is
+not on PyPI.
 
 ```bash
-pipx install "git+https://github.com/pamfilico/operationsdo-cli.git@v0.44.2"
+brew install pipx && pipx ensurepath        # once; open a new terminal afterwards
+pipx install "git+https://github.com/pamfilico/operationsdo-cli.git@v0.44.3"
 operationsdo --help
 ```
 
-To upgrade, run the same command with the newer tag and `--force`. Releases and their notes:
-[CHANGELOG.md](CHANGELOG.md).
+Requirements: Python 3.10+ and `git` (both come with the Xcode command line tools, or `brew install
+python git`).
 
-Or from a checkout:
+**Upgrade** to a newer release: the same command with its tag and `--force`, e.g.
+`pipx install --force "git+https://github.com/pamfilico/operationsdo-cli.git@v0.44.3"`.
+Releases: [CHANGELOG.md](CHANGELOG.md). **Remove:** `pipx uninstall operationsdo-cli`.
 
-```bash
-git clone https://github.com/pamfilico/operationsdo-cli.git
-cd operationsdo-cli
-./mac_install.sh            # = pipx install --force .   (macOS and Linux)
-```
+Developing the CLI itself: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
 
-### Editable install (developing the CLI)
+## Quick start
 
 ```bash
-git clone https://github.com/pamfilico/operationsdo-cli.git
-cd operationsdo-cli
-python3 -m venv .venv && .venv/bin/pip install -e . pytest
-.venv/bin/python -m pytest -q
+cd my-project                                   # a repo with a docker compose app
+$EDITOR .operationsdorc                         # see Configuration below
+operationsdo droplet ping                       # can it reach the droplet over SSH?
+operationsdo stack deploy --registry            # deploy the compose stack
+operationsdo droplet verify                     # containers, HTTP, security baseline
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
+Deploys, hardening and verification need only the rc and SSH access to the droplet. Commands under
+`client`, `gitlab`, `app` and `do dns` go through [operations.do](https://operations.do) and need its
+API key in the rc (`OPERATIONS_API_KEY`). `do apps` and `do databases` call DigitalOcean directly
+(see [DigitalOcean API token](#digitalocean-api-token)).
 
-### What needs an operations.do account
+## Command namespaces
 
-Deploys, hardening, verification and scans need only your `.operationsdorc` and SSH to the droplet.
-`operationsdo client …`, `dns …`, `gitlab …` and `app …` go through
-[operations.do](https://operations.do) and need its API key in the rc (`OPERATIONS_API_KEY`).
-`operationsdo do apps` and `do databases` call DigitalOcean directly (see
-[DigitalOcean API token](#digitalocean-api-token)).
+Commands are grouped by what they act on: `operationsdo <namespace> <command>`. Every command has
+`--help`.
 
----
+| Namespace | Acts on | Commands |
+|---|---|---|
+| `droplet` | the rc's droplet, and droplets account-wide | verify, ping, status, capacity, ssh, exec, logs, setup, setup-key, harden, scan, block-ip, ssh-password, rotate-key, registry-login, check-docker, certs, find-certs, cleanup, preflight · list, sizes, create, destroy, reap |
+| `stack` | the app's compose stack on that droplet | deploy, restart, start, sync, upload-env, rollback, release, build-push, transfer-images, rotate-env |
+| `do` | DigitalOcean account resources | machines, snapshots, databases, redis, spaces, dns, apps, appspec |
+| `gitlab` | the project's GitLab side, through operations.do (no GitLab token in the rc) | status, health, vars, pipelines, mrs, branches, runner, pages, webhook, deploy-tokens, connectors, bind, unbind, clients, adopt, ci-vars, upsert-var, compare-var, mask-vars, protect-branch, schedule-security, check-repo, init |
+| `client` | the app's operations.do client and its API keys | list, tree, create, set-parent, move, push, pull, status, keys, rotate-keys, key (grant, revoke-scope, list) |
+| `app` | one app by its operations.do identity, prod or dev | logs, containers, health, evidence, spaces |
+| `run` | the app's local stack, from an rc section | `operationsdo run --dev` · `--staging-local` · `--<section>` |
+| `rc` | the `.operationsdorc` file itself | show, list, keys, health, describe, stamp |
+| `health` | is this repo's setup sound | rc, droplet (no subject: both) |
+| `cicd` | which CI/CD steps the project runs (`[cicd]` in the rc) | status, apply |
+| `crypto` | the encryption key for credentials stored at rest | new-key, install-master, status, audit, rotate, rotate-key, retire-key |
+| `queue` | work and dead-letter queues on a Redis/Valkey cluster | list, export |
+| `fleet` | every droplet on the account: verify + scan each | — |
+| `api` | the operations.do API itself | health, droplets |
+
+Older flat names (`operationsdo deploy`, `operationsdo verify`, …) still work as hidden aliases and
+print the new path once; `OPERATIONSDO_NO_RENAME_HINT=1` silences that.
 
 ## Configuration
 
@@ -111,21 +113,21 @@ worker = backend/Dockerfile.worker : backend
 [production]
 DROPLET_IP=123.45.67.89
 DROPLET_USER=root
-DROPLET_PASSWORD=your-password
+DROPLET_SSH_KEY_PATH=devops/operationsdo/keys/prod.pem   # gitignored
 DEPLOY_PATH=/opt/yourapp
 ENVIRONMENT=production
 
 [staging]
 DROPLET_IP=123.45.67.90
 DROPLET_USER=root
-DROPLET_PASSWORD=staging-password
+DROPLET_SSH_KEY_PATH=devops/operationsdo/keys/staging.pem   # gitignored
 DEPLOY_PATH=/opt/yourapp-staging
 ENVIRONMENT=staging
 ```
 
 ```bash
 operationsdo stack deploy                     # uses [production]
-operationsdo --target staging deploy    # uses [staging]
+operationsdo --target staging stack deploy    # uses [staging]
 ```
 
 #### Option B: Separate files per environment
@@ -138,8 +140,8 @@ operationsdo --target staging deploy    # uses [staging]
 
 ```bash
 operationsdo stack deploy                     # finds .operationsdorc.production
-operationsdo --target staging deploy    # finds .operationsdorc.staging
-operationsdo --target dev status        # finds .operationsdorc.dev
+operationsdo --target staging stack deploy    # finds .operationsdorc.staging
+operationsdo --target dev droplet status      # finds .operationsdorc.dev
 ```
 
 Each file can be a simple flat KEY=VALUE list — no section headers needed.
@@ -185,8 +187,8 @@ Each line defines one image to build:
 The image tag is derived automatically from `GITLAB_REPO_URL`:
 
 ```
-https://gitlab.com/pamfilico/myproject.git
-→ registry.gitlab.com/pamfilico/myproject/<service_name>:latest
+https://gitlab.com/youruser/myproject.git
+→ registry.gitlab.com/youruser/myproject/<service_name>:latest
 ```
 
 ### How it works
@@ -210,7 +212,6 @@ myproject/
 │   └── ...
 ├── docker-compose.ocean.yml          # build mode
 ├── docker-compose.ocean-image.yml    # registry pull mode
-├── local_deploy.sh
 └── .operationsdorc
 ```
 
@@ -231,7 +232,7 @@ worker = backend/Dockerfile.worker : backend
 [production]
 DROPLET_IP=123.45.67.89
 DROPLET_USER=root
-DROPLET_PASSWORD=your-password
+DROPLET_SSH_KEY_PATH=devops/operationsdo/keys/prod.pem   # gitignored
 DEPLOY_PATH=/opt/myproject
 # ... app env vars ...
 ```
@@ -255,12 +256,12 @@ operationsdo stack build-push                  # build all 3 images locally, pus
 operationsdo stack deploy --registry           # deploy on droplet using pre-built images
 ```
 
-### Example: 5-service app with AI services (leads)
+### Example: 5-service app with AI services
 
 A larger app with separate AI microservices — backend and backend-worker share a Dockerfile but the build context is the repo root (because Dockerfile references files outside `backend/`):
 
 ```
-leads/
+myapp/
 ├── frontend/
 │   └── Dockerfile
 ├── backend/
@@ -269,13 +270,12 @@ leads/
 │   └── Dockerfile
 ├── docker-compose.ocean.yml
 ├── docker-compose.ocean-image.yml
-├── local_deploy.sh
 └── .operationsdorc
 ```
 
 ```ini
 [DEFAULT]
-GITLAB_REPO_URL=https://gitlab.com/youruser/leads.git
+GITLAB_REPO_URL=https://gitlab.com/youruser/myapp.git
 GITLAB_BRANCH=develop
 COMPOSE_FILE=docker-compose.ocean.yml
 COMPOSE_FILE_REGISTRY=docker-compose.ocean-image.yml
@@ -293,8 +293,8 @@ aiservice-worker = aiservice/Dockerfile : aiservice
 [production]
 DROPLET_IP=203.0.113.10
 DROPLET_USER=root
-DROPLET_PASSWORD=your-password
-DEPLOY_PATH=/opt/leads
+DROPLET_SSH_KEY_PATH=devops/operationsdo/keys/prod.pem   # gitignored
+DEPLOY_PATH=/opt/myapp
 # ... app env vars ...
 ```
 
@@ -303,27 +303,27 @@ Key points:
 - **`backend` and `backend-worker`** use the same Dockerfile but produce separate images. The compose file overrides the command for the worker (`python -u worker.py`).
 - **Context is `.`** (repo root) for backend because the Dockerfile copies files from the parent directory.
 - **`aiservice` and `aiservice-worker`** follow the same pattern — same Dockerfile, different runtime commands.
-- All 5 images get their own registry tag: `registry.../leads/frontend:latest`, `registry.../leads/backend:latest`, etc.
+- All 5 images get their own registry tag: `registry.../myapp/frontend:latest`, `registry.../myapp/backend:latest`, etc.
 
 The corresponding `docker-compose.ocean-image.yml`:
 
 ```yaml
 services:
   frontend:
-    image: registry.gitlab.com/youruser/leads/frontend:latest
+    image: registry.gitlab.com/youruser/myapp/frontend:latest
 
   backend:
-    image: registry.gitlab.com/youruser/leads/backend:latest
+    image: registry.gitlab.com/youruser/myapp/backend:latest
 
   backend-worker:
-    image: registry.gitlab.com/youruser/leads/backend-worker:latest
+    image: registry.gitlab.com/youruser/myapp/backend-worker:latest
     command: python -u worker.py
 
   aiservice:
-    image: registry.gitlab.com/youruser/leads/aiservice:latest
+    image: registry.gitlab.com/youruser/myapp/aiservice:latest
 
   aiservice-worker:
-    image: registry.gitlab.com/youruser/leads/aiservice-worker:latest
+    image: registry.gitlab.com/youruser/myapp/aiservice-worker:latest
     command: python -u worker.py
 ```
 
@@ -346,7 +346,7 @@ app = Dockerfile : .
 [production]
 DROPLET_IP=123.45.67.89
 DROPLET_USER=root
-DROPLET_PASSWORD=your-password
+DROPLET_SSH_KEY_PATH=devops/operationsdo/keys/prod.pem   # gitignored
 DEPLOY_PATH=/opt/myapp
 ```
 
@@ -358,29 +358,6 @@ Small droplets (1-2 GB RAM) can't build Docker images — the build gets OOM-kil
 |----------|---------------|-------------------|-------|
 | `operationsdo stack deploy` | On the droplet | 4+ GB | Slow |
 | `operationsdo stack build-push` + `operationsdo stack deploy --registry` | On your Mac | 512 MB | Fast |
-
-### The `local_deploy.sh` pattern
-
-Every project should have a `local_deploy.sh` that encapsulates the full deploy:
-
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-cd "$(dirname "$0")"
-
-echo "=== Build & Push ==="
-operationsdo stack build-push
-
-echo ""
-echo "=== Deploy ==="
-operationsdo stack deploy --registry
-```
-
-Run it from the project directory:
-
-```bash
-bash local_deploy.sh
-```
 
 ### Filtering with `--only`
 
@@ -423,7 +400,7 @@ the registry.
 
 ```ini
 [runner]
-name = musicapp-droplet
+name = myapp-droplet
 executor = docker
 image = docker:latest     ; the runner's own default job image
 privileged = true         ; REQUIRED if the pipeline uses docker:dind
@@ -441,7 +418,6 @@ operationsdo health [rc|droplet] [--offline] [--strict]      # is this repo's se
                                                               #   rc: every rc complete, and operations.do agrees (client, parent, binding, webhook)
                                                               #   droplet: ssh, containers, disk, DNS → its IP, https; "no droplet (app-platform)" when it deploys elsewhere
                                                               #   kept: devops/operationsdo/health/<subject>/<UTC>.json (operationsdo.health v2) + .md, and a revision per client
-                                                              #   (`rc health basic`, 0.41.0, still works for one release)
 operationsdo gitlab runner now --watch 10                     # what runs NOW: job, phase, `$ command`, elapsed, ETA
 operationsdo gitlab runner jobs --name build:backend          # every recorded job (runners + GitLab webhooks), paged
 operationsdo gitlab runner stats --days 30                    # per job: runs, failures, median, p90, trend
@@ -521,26 +497,6 @@ read scope for `list` / `spec` / `env` / `firewall`, and write scope for
 
 All commands are run from the project directory that contains `.operationsdorc`.
 
-### Command namespaces
-
-Commands are grouped by **what they act on** (since 0.35.0; DigitalOcean resources under `do` since 0.36.0, so a future `aws` sits beside it):
-
-| namespace | acts on | commands |
-|---|---|---|
-| `operationsdo droplet` | the rc's droplet, and droplets account-wide | verify, ping, status, capacity, ssh, exec, logs, setup, setup-key, harden, scan, block-ip, ssh-password, rotate-key, registry-login, check-docker, certs, find-certs, cleanup, preflight · create, list, destroy, reap, sizes |
-| `operationsdo stack` | the app's compose stack on that droplet | deploy, restart, start, sync, upload-env, rollback, release, build-push, transfer-images, rotate-env |
-| `operationsdo gitlab` | the project's GitLab side | ci-vars, upsert-var, compare-var, mask-vars, protect-branch, schedule-security, check-repo, init · pipelines, vars, runner, … |
-| `operationsdo rc` | the rc file | describe · show, list, stamp, keys |
-| `operationsdo api` | the operations.do API | health (was `api-health`), droplets (was `api-droplets`) |
-| `operationsdo do` | DigitalOcean account resources (since 0.36.0) | machines, snapshots · **databases** (was `db`; `dbs` lists the databases inside a cluster, was `db databases`), **redis**, **spaces**, **dns**, **apps**, **appspec** (each was top-level) |
-| `operationsdo app` | one app by its operations.do identity (since 0.36.0) | containers, health, logs, evidence, spaces (was `digitalocean`) |
-
-**Backwards compatible:** each old flat name (`operationsdo verify`, `operationsdo deploy --registry`,
-`operationsdo api-health check`, `operationsdo db list`, `operationsdo digitalocean …`) is a hidden alias of the very same command — same options, same
-exit codes. It prints one line to stderr naming the new path; set
-`OPERATIONSDO_NO_RENAME_HINT=1` to silence it. The mapping lives in
-`src/operations/namespaces.py` and `tests/test_namespaces.py` pins it.
-
 ### Global options
 
 Global options go **before** the command name:
@@ -555,7 +511,7 @@ operationsdo [--target TARGET] [--config PATH] [--dry-run] [--verbose] [--timing
 | `--config`, `-c` | Explicit path to config file |
 | `--dry-run` | Print commands without executing |
 | `--verbose`, `-v` | Show extra output |
-| `--timing` | Log per-phase durations to console and `.ops-deploy-timing.ndjson` (override with `OPS_TIMING_LOG`) |
+| `--timing` | Log per-phase durations to the console and a timing log in the current directory (path: `OPERATIONSDO_TIMING_LOG`) |
 | `--preflight` | Run preflight checks before any command |
 
 ### Deployment commands
@@ -567,8 +523,8 @@ Full deployment pipeline — runs cleanup, sync, upload-env, (optional registry 
 ```bash
 operationsdo stack deploy                     # Build from source on droplet
 operationsdo stack deploy --registry          # Pull pre-built images from registry
-operationsdo --target staging deploy    # Deploy to staging
-operationsdo --dry-run deploy           # Preview all commands
+operationsdo --target staging stack deploy     # Deploy to staging
+operationsdo --dry-run stack deploy            # Preview all commands
 ```
 
 Pipeline steps:
@@ -586,7 +542,7 @@ Build amd64 Docker images locally and push to GitLab Container Registry. Service
 operationsdo stack build-push                              # build all services
 operationsdo stack build-push --only frontend              # build one service
 operationsdo stack build-push --only backend --only worker # build a subset
-operationsdo --dry-run build-push                    # preview build commands
+operationsdo --dry-run stack build-push              # preview build commands
 ```
 
 ### Health-gated releases (`--rollout`)
@@ -603,7 +559,7 @@ stays broken until a human notices.
    every service with a healthcheck is healthy and exits non-zero otherwise;
    then `HEALTHCHECK_URLS` are checked over the public internet.
 3. **A failed release rolls itself back.** The last release that passed both
-   gates is recorded on the droplet (`DEPLOY_PATH/.ops-last-good-tag`); on
+   gates is recorded in a marker file in `DEPLOY_PATH` on the droplet; on
    failure the previous tag is redeployed and re-verified — and the command
    still exits non-zero, so CI sees a failed release.
 
@@ -629,10 +585,10 @@ Two operational safeguards ship with `--rollout` (both tunable in the rc):
   skip. Best-effort: a prune failure is a warning, never a failed deploy.
 
 ```bash
-operationsdo -c $RC -t production deploy --registry --rollout --tag "$CI_COMMIT_SHA"
-operationsdo -c $RC -t production release          # what is deployed / what would restore
-operationsdo -c $RC -t production rollback         # restore last known-good
-operationsdo -c $RC -t production rollback --to 1a2b3c4
+operationsdo -c $RC -t production stack deploy --registry --rollout --tag "$CI_COMMIT_SHA"
+operationsdo -c $RC -t production stack release          # what is deployed / what would restore
+operationsdo -c $RC -t production stack rollback         # restore last known-good
+operationsdo -c $RC -t production stack rollback --to 1a2b3c4
 ```
 
 #### What it is NOT
@@ -670,7 +626,7 @@ blue. That is a bigger change and needs enough RAM to run two copies briefly.
 2. Give every service that matters a healthcheck. A worker with none will sail
    through the gate even if it crash-loops.
 3. Confirm CI pushes `:$CI_COMMIT_SHA` alongside `:latest`.
-4. Switch the deploy job to `deploy --registry --rollout --tag "$CI_COMMIT_SHA"`.
+4. Switch the deploy job to `stack deploy --registry --rollout --tag "$CI_COMMIT_SHA"`.
 5. First run records the baseline; there is nothing to roll back to until one
    release has passed, and `operationsdo stack deploy --rollout` says so explicitly rather than
    pretending.
@@ -696,16 +652,16 @@ Clone the repository on the droplet if it doesn't exist, or fetch + hard reset t
 
 #### `operationsdo stack upload-env`
 
-Flatten the selected config section into a plain `KEY=VALUE` file and upload it via SFTP. Local-only keys (`DROPLET_*`, `GITLAB_TOKEN`, `COMPOSE_FILE*`, etc.) are excluded.
+Flatten the selected config section into a plain `KEY=VALUE` file and upload it via SFTP. Local-only keys (`DROPLET_*`, `COMPOSE_FILE*`, `OPERATIONS_API_KEY`, etc.) are excluded.
 
 #### `operationsdo droplet setup-key [--key-path PATH] [--regenerate]`
 
 Provision an SSH **deploy key** for the droplet end to end, so deploys (locally and in CI) authenticate by key instead of password. Idempotent and guarded — it does **not** disable password auth.
 
 ```bash
-operationsdo -c devops/operationsdo/app.operationsdorc -t production setup-key
-operationsdo ... setup-key --dry-run          # preview
-operationsdo ... setup-key --regenerate       # overwrite the existing key
+operationsdo -c devops/operationsdo/app.operationsdorc -t production droplet setup-key
+operationsdo ... droplet setup-key --dry-run          # preview
+operationsdo ... droplet setup-key --regenerate       # overwrite the existing key
 ```
 
 Steps:
@@ -758,7 +714,7 @@ Verify Docker and Docker Compose are installed on the droplet.
 
 #### `operationsdo gitlab check-repo`
 
-Verify the GitLab repository is accessible with the configured token.
+Verify the droplet can reach the GitLab repository (`git ls-remote` against `GITLAB_REPO_URL`).
 
 ### SSL & certificate commands
 
@@ -837,7 +793,6 @@ Preflight DNS flags:
 ```bash
 operationsdo droplet preflight --configure-dns           # create missing Caddy A records
 operationsdo stack build-push --configure-dns          # same during build
-./local_deploy.sh                       # wrap with flags via operationsdo directly if needed
 operationsdo droplet preflight --configure-dns --fix-wrong-dns
 ```
 
@@ -849,16 +804,17 @@ Push all `.operationsdorc` variables to GitLab CI/CD project variables. Creates 
 
 ```bash
 operationsdo gitlab ci-vars
-operationsdo --dry-run ci-vars     # preview without pushing
+operationsdo --dry-run gitlab ci-vars     # preview without pushing
 ```
 
 #### `operationsdo gitlab init --gitlab-token TOKEN`
 
-Download CI/CD variables from GitLab and create a local `.operationsdorc` file. Useful for setting up a new dev machine.
+Download the project's CI/CD variables from GitLab and write a local `.operationsdorc` — for a new
+machine with no rc yet. It needs a GitLab personal access token for that one call; the token is not
+written into the rc.
 
 ```bash
-export GITLAB_TOKEN=glpat-xxxx
-operationsdo gitlab init --gitlab-token $GITLAB_TOKEN
+operationsdo gitlab init --gitlab-token <your GitLab personal access token>
 ```
 
 ### DNS commands
@@ -882,7 +838,7 @@ operationsdo client key revoke-scope ci:example client:example:dns:example.com:r
 
 Scope changes are owner-only — never by an API key. With `--session <dashboard session token>`
 (or `OPERATIONS_SESSION_TOKEN`) they go to `PATCH /sdk/api-keys/<key>` on the rc's operations.do;
-otherwise to the LOCAL operations.do's `/internal/keys/scopes` (production answers 404 there).
+otherwise to a self-hosted operations.do running on your machine (`--owner <email>`).
 operations.do validates each scope, accepts the client's id or slug and stores the slug, never
 leaves a key with no scopes, and audits the change.
 
@@ -948,9 +904,9 @@ Add a Google site verification TXT record. Checks for existing records and promp
 operationsdo do dns google-site-verification "google-site-verification=abc123"
 ```
 
-`operationsdo do dns recreate-domain` is the one DNS command that still talks to DigitalOcean
-directly (deleting a zone has no operations.do route): it is for a human at a laptop with `doctl`
-logged in, never for CI.
+`operationsdo do dns recreate-domain` is the one DNS command that talks to DigitalOcean directly
+(deleting a zone has no operations.do route), so it needs a DigitalOcean token (see
+[DigitalOcean API token](#digitalocean-api-token)).
 
 ### GitLab Pages custom domains
 
@@ -1045,7 +1001,7 @@ target.
 
 ```bash
 operationsdo do apps release-domain 1234-abcd --domain example.com --backup spec.backup.json
-operationsdo --dry-run apps release-domain 1234-abcd --domain example.com   # preview only
+operationsdo --dry-run do apps release-domain 1234-abcd --domain example.com   # preview only
 ```
 
 ### Managed database commands (replaces `doctl databases`)
@@ -1108,8 +1064,8 @@ pgcluster1  (a1b2c3d4-...)   db-s-1vcpu-2gb
   used by databases 31   - 16 free
 
   DATABASE                TOTAL  ACTIVE   IDLE
-  leadsprod                  19       1     18
-  crawlerappprod                5       0      5
+  appdb                  19       1     18
+  otherdb                5       0      5
 ```
 
 #### `operationsdo do databases pools CLUSTER [--json]`
@@ -1138,8 +1094,8 @@ session `SET`, temp tables. Check the app before choosing it.
 
 ```bash
 operationsdo do databases connections pgcluster1                       # what is the damage
-operationsdo do databases pool-create pgcluster1 --name leadsprod-pool \
-    --db leadsprod --user adsapp --size 12
+operationsdo do databases pool-create pgcluster1 --name appdb-pool \
+    --db appdb --user myapp --size 12
 operationsdo do databases pools pgcluster1                             # what is left for everyone else
 ```
 
@@ -1149,9 +1105,8 @@ Ask every running container on the droplet what database URI it is *actually* po
 fail (exit 1) if any still connect directly.
 
 Repointing an app at a pooler is an environment change, so it only takes effect on containers that
-were **recreated**. Restarting the two obvious services is not the same as restarting the stack —
-doing exactly that on adsapp left 15 containers (every cron, every worker) on the old direct
-URI with the previous credentials, while the two that had been restarted looked perfectly healthy.
+were **recreated**. Restarting the two obvious services is not the same as restarting the stack:
+every cron and worker container keeps the old direct URI until it is recreated too.
 
 Credentials are stripped on the droplet, before anything crosses the wire.
 
@@ -1177,10 +1132,10 @@ every other `operationsdo do databases` command, so there is nothing to paste an
 it travels in `PGPASSWORD`, never in argv.
 
 ```bash
-operationsdo do databases backup pgcluster1 --db leadsprod              # ./backups/pgcluster1/leadsprod/<ts>/
-operationsdo do databases backup pgcluster1 --db leadsprod --verify     # ...and prove it restores
+operationsdo do databases backup pgcluster1 --db appdb              # ./backups/pgcluster1/appdb/<ts>/
+operationsdo do databases backup pgcluster1 --db appdb --verify     # ...and prove it restores
 operationsdo do databases backup --uri postgresql://u:p@localhost:5432/mydb
-operationsdo do databases backup pgcluster1 --db leadsprod --keep 7     # prune older local runs
+operationsdo do databases backup pgcluster1 --db appdb --keep 7     # prune older local runs
 ```
 
 The source is only ever read from: `pg_dump` plus the read-only catalogue queries that build the
@@ -1204,11 +1159,11 @@ Two failure modes it refuses to walk into:
 Restore a backup run into a **throwaway Postgres container** and compare it against the manifest.
 
 ```bash
-operationsdo do databases restore-check backups/pgcluster1/leadsprod/2026-09-05T14-28-20Z
+operationsdo do databases restore-check backups/pgcluster1/appdb/2026-09-05T14-28-20Z
 ```
 
 ```
-✓ restore verified — leadsprod.dump into postgres:16-alpine in 11.2s
+✓ restore verified — appdb.dump into postgres:16-alpine in 11.2s
    tables    83/83   views 0/0   sequences 0/0   indexes 254/254
    rows      2,852,533 restored (source estimated 2,760,997)
 ```
@@ -1254,10 +1209,8 @@ resolves it by minting a full-access key, creating the bucket, minting the scope
 and deleting the full-access one — so the credential that could reach every bucket on the account
 exists for a few seconds and is never written down.
 
-Per-bucket scoping is the existing fleet convention (every Space on the account has exactly one
-`readwrite` key granting access to itself), and it is what makes a leaked backup credential a
-contained problem. Verified: the key for `operationsdo` lists its own bucket and gets
-`AccessDenied` on any other.
+One `readwrite` key per bucket is what makes a leaked backup credential a contained problem: the
+key lists its own bucket and gets `AccessDenied` on any other.
 
 The secret is printed **once**. A Space bills at a flat monthly rate whether or not you use it.
 
@@ -1268,7 +1221,7 @@ List buckets. There is no DigitalOcean API for this — it is an S3 `ListBuckets
 the call.
 
 Note it does **not** read `STORAGE_ACCESS_KEY`/`STORAGE_SECRET_KEY`. Those name an app's object
-storage, which in several of these repos is a MinIO container with `admin`/`password`; handing
+storage, which is often a local MinIO container with `admin`/`password`; handing
 those to DigitalOcean gives `InvalidAccessKeyId`, which reads like a broken credential rather
 than the wrong one.
 
@@ -1281,7 +1234,7 @@ List objects. Follows the continuation token, so it does not silently stop at 10
 How much a bucket holds, and **where it went**:
 
 ```
-operationsdo (fra1)
+backups (fra1)
   1 objects, 75.7 KB
 
        BYTES   OBJECTS  PREFIX
@@ -1329,7 +1282,7 @@ security = on
 build = off          ; shipping steps: OFF unless switched on
 deploy = off
 scan_prod = off
-runner = group:cirunner1   ; group:<name> | cloud | droplet
+runner = group:my-runner   ; group:<name> | cloud | droplet
 ```
 
 Each step reaches CI as a plain GitLab variable `CICD_<STEP>`, which the job rules read
@@ -1338,15 +1291,14 @@ never switch a deploy on.
 
 ```bash
 operationsdo -c $RC cicd status          # each step: wanted, applied to GitLab or not, and what is LEFT (with commands)
-operationsdo -c $RC cicd status --json   # the same for agents — a step that is OFF is a decision, never set it up
+operationsdo -c $RC cicd status --json   # the same, as JSON
 operationsdo -c $RC cicd status --check  # exit 1 when anything is left
 operationsdo -c $RC cicd apply           # push CICD_<STEP> variables + runner routing (shared runners on/off)
 ```
 
 The section is **optional**: an rc without it is untouched by every command; `cicd status` only
-suggests adding it (exit 0) and `cicd apply` refuses. `operationsdo gitlab runner use|status` no longer
-require `DROPLET_IP` — a project on a group runner has no droplet. Spec: operations.do repo,
-`docs/operations/cicd-in-rc.md`.
+suggests adding it (exit 0) and `cicd apply` refuses. A project on a group runner needs no
+`DROPLET_IP`.
 
 ### An app's own Space, through operations.do (`operationsdo app <client> <subapp> spaces`)
 
@@ -1357,19 +1309,18 @@ touch buckets named after the client (`<slug>` or `<slug>-…`), never mints a f
 it, and refuses another client's slug (403).
 
 ```bash
-operationsdo app tradesapp tradesapp-core spaces create tradesapp-core-assets \
+operationsdo app mysuite myapp spaces create myapp-assets \
     --prefix users/ --prefix app/ --suffix CORE      # bucket + ONE readwrite key, this bucket only
-operationsdo app tradesapp tradesapp-core spaces list
-operationsdo app tradesapp tradesapp-core spaces create tradesapp-core-assets --replace --suffix CORE  # rotate
-operationsdo app tradesapp tradesapp-core spaces key-delete DO00…
+operationsdo app mysuite myapp spaces list
+operationsdo app mysuite myapp spaces create myapp-assets --replace --suffix CORE  # rotate
+operationsdo app mysuite myapp spaces key-delete DO00…
 ```
 
 `create` writes `SPACES_BUCKET|REGION|ENDPOINT|ACCESS_KEY|SECRET_KEY` (+ `_<SUFFIX>`) into the rc
 (`--rc-section`, default `[DEFAULT]`) and never prints the secret unless `--show-secret`. It also
 reports the isolation probe: the new key's ListBuckets and a GET on other buckets (403 = denied;
 any 200 revokes the key and fails). `list` warns about any leftover temporary full-access key.
-`--api-url http://localhost:7010` targets a local operations.do. Server side:
-`/api/v1/do/spaces/clients/<client>/buckets` (GET, POST) and `…/keys/<access_key>` (DELETE).
+`--api-url` targets another operations.do (e.g. a self-hosted one).
 
 ### API commands
 
@@ -1426,22 +1377,19 @@ Two things, and `operationsdo crypto` works there:
 2. its rc declares where to run it, and which variable holds the ring:
 
 ```ini
-CRYPTO_KEY_VAR = FINSUITE_ENCRYPTION_KEYS
-CRYPTO_TARGETS = budgetapp_backend:/code/scripts/crypto_keys.py
-                 invoiceapp_backend:/app/scripts/crypto_keys.py
+CRYPTO_KEY_VAR = MYSUITE_ENCRYPTION_KEYS
+CRYPTO_TARGETS = appone_backend:/code/scripts/crypto_keys.py
+                 apptwo_backend:/app/scripts/crypto_keys.py
 ```
 
 `operationsdo` SSHes in and `docker exec`s that script, so the database DSN and the key
 never leave the droplet. A suite with two apps is two targets. Nothing needs an
 HTTP endpoint or its own authentication.
 
-> An operations.do install declares no `CRYPTO_TARGETS`; `operationsdo crypto audit` there
-> keeps using that app's own API, unchanged.
-
 ### The shape of a keyring
 
 ```
-FINSUITE_ENCRYPTION_KEYS=v2:<base64-32-bytes>,v1:<base64-32-bytes>
+MYSUITE_ENCRYPTION_KEYS=v2:<base64-32-bytes>,v1:<base64-32-bytes>
 ```
 
 **Newest first.** Encryption uses the first key; decryption uses the version the
@@ -1485,7 +1433,7 @@ answering the prompt.** Escrow before re-encryption is the one ordering that
 cannot be recovered from if it is wrong: nothing in this system can read a value
 whose key is gone.
 
-It journals each step to `$DEPLOY_PATH/.ops-key-rotation.json` (**never the key
+It journals each step to a file in `$DEPLOY_PATH` on the droplet (**never the key
 itself** — only a sha256 fingerprint; the previous ring is reconstructed by
 removing the entry the run added, so a rotation begun on a laptop can be unwound
 from anywhere). On failure it unwinds automatically, **data first**: values come
@@ -1541,19 +1489,17 @@ the ring or present in the data.
 
 ## `operationsdo gitlab` — GitLab through operations.do, no token in the rc
 
-Every rc used to carry a `GITLAB_TOKEN`. operations.do now holds it instead, as a
-**connector** (pasted once, checked against GitLab, encrypted at rest, never shown
+operations.do holds the GitLab token as a **connector** (pasted once, checked against GitLab, encrypted at rest, never shown
 again). A client is **bound** to a connector plus a project — sub-applications inherit
 their parent's binding — and `operationsdo gitlab` drives that project with nothing but the
 rc's own `OPERATIONS_API_KEY` (scoped `client:<slug>:read|write`).
 
 ```bash
-# once, from the operations.do monorepo (needs a key with gitlab:write → OPERATIONS_GITLAB_API_KEY)
+# once, by the account owner (a key with gitlab:write, in OPERATIONS_GITLAB_API_KEY)
 printf '%s\n' "$GITLAB_PAT" | operationsdo gitlab connectors add personal --token-stdin
-operationsdo gitlab connectors projects personal --search adsapp
-operationsdo gitlab connectors project-create personal pamfilico/agora   # find-or-create (private); re-run safe
-operationsdo gitlab bind adsapp --connector personal \
-    --project pamfilico/adsapp-suite/adsapp_monorepo
+operationsdo gitlab connectors projects personal --search myapp
+operationsdo gitlab connectors project-create personal mygroup/myapp   # find-or-create (private); re-run safe
+operationsdo gitlab bind myapp --connector personal --project mygroup/myapp
 operationsdo gitlab clients                       # every client and the binding that applies
 
 # then, from any app repo — the client is the rc's OPERATIONS_CLIENT_ID
@@ -1577,7 +1523,6 @@ operationsdo gitlab mrs update IID [--title T] [-d text]
 operationsdo gitlab mrs merge IID [--squash] [--remove-source-branch]
 operationsdo gitlab branches list|create NAME [--from ref]|rm NAME
 operationsdo gitlab deploy-tokens list|mint droplet|build|check|revoke ID
-operationsdo gitlab adopt [--file other.rc ...]      # prove token-free access, then strip GITLAB_TOKEN*
 ```
 
 Every command takes `--client/-C <slug>` (another client), `--token`, `--api-url` and
@@ -1590,18 +1535,18 @@ chain a deploy depends on and prints a checklist, with the fix for anything that
 
 ```text
 $ operationsdo -c devops/operationsdo/core.operationsdorc -t production gitlab health
-gitlab health  trackerapp → pamfilico/trackerappio (connector owner-personal, inherited from trackersuite)
-✓ binding                   inherited from trackersuite → pamfilico/trackerappio
-✓ connector                 owner-personal (https://gitlab.com)
+gitlab health  myapp → mygroup/myapp (connector personal, inherited from mysuite)
+✓ binding                   inherited from mysuite → mygroup/myapp
+✓ connector                 personal (https://gitlab.com)
 ✓ token                     valid — authenticates as owner
 ✓ token_expiry              expires 2027-03-17 — 153 days left
 ✓ token_scopes              operationsdo: …, api, …
-✓ project                   pamfilico/trackerappio (id 12345678, default branch main)
+✓ project                   mygroup/myapp (id 12345678, default branch main)
 ✓ access_level              owner
 ✓ variables                 listable — 1 defined
 ✓ default_branch_protected  main is protected
-✓ runners                   shared runners off · group runners on · cirunner1 (group, online)
-✓ job_token_allowlist       pamfilico/trackerappio is on pamfilico/operationsdo-cli's allowlist
+✓ runners                   shared runners off · group runners on · my-runner (group, online)
+✓ job_token_allowlist       mygroup/myapp is on the CLI project's allowlist
 ✓ latest_pipeline           #2949757211 running on main  https://gitlab.com/…/pipelines/2949757211
 OK  12 passed · 0 failed · 0 warnings · 0 skipped
 ```
@@ -1619,29 +1564,23 @@ it says which) and the **connector** exists; the connector **token** is accepted
 the token's **access level** is Maintainer+ (variables, protected branches); **CI/CD
 variables** are listable (counted, never shown); the **default branch is protected**;
 **runner routing** — shared runners on, or an own/group runner online and unpaused; the
-project is on **operationsdo-cli's job-token allowlist** (project 80359487 — CI installs the
-CLI with `CI_JOB_TOKEN` and gets a 401 otherwise); and the **latest pipeline** on the default
+project is on the **job-token allowlist** of the project CI installs the CLI from (only when
+CI installs it from a private GitLab package registry); and the **latest pipeline** on the default
 branch (informational). No token value or variable value is ever returned. `--json` prints
 the raw report (`{ok, passed, failed, warnings, skipped, binding, checks: [{name, ok,
 severity, detail, fix, data?}]}`) and keeps the exit code.
 
-`operationsdo gitlab status` on a client with no binding now says so — `… is not bound to GitLab …
-run: operationsdo gitlab bind <client> --connector <name> --project <group/repo>` — and exits 1,
-instead of crashing with `TypeError: 'NoneType' object is not subscriptable`.
-
 | Credential | Used by | Scope |
 |---|---|---|
 | `OPERATIONS_API_KEY` | vars, pipelines, mrs, branches, status, health | `client:<slug>:read` / `:write` (write also needed to read variable **values**) |
-| `OPERATIONS_GITLAB_API_KEY` | connectors, bind, unbind, clients | `gitlab:read` / `gitlab:write` — account-wide, keep it in the operations.do monorepo's rc only |
+| `OPERATIONS_GITLAB_API_KEY` | connectors, bind, unbind, clients | `gitlab:read` / `gitlab:write` — account-wide: the owner's, never in an app rc |
 
-Both are local-only: `upload-env` never ships them to a droplet. `vars push` never
-pushes `GITLAB_TOKEN*` — copying the token back into CI would undo the point.
+Both are local-only: `upload-env` never ships them to a droplet.
 
-**No `GITLAB_TOKEN` needed anywhere.** Every command that used to read it now resolves
-GitLab access through `operations/gitlab_access.py`: the rc's `GITLAB_TOKEN` if it still has
-one, otherwise operations.do with the rc's own `OPERATIONS_API_KEY`:
+**No GitLab token in the rc.** Commands reach GitLab through operations.do with the rc's own
+`OPERATIONS_API_KEY`:
 
-| command | without `GITLAB_TOKEN` |
+| command | how |
 |---|---|
 | `ci-vars`, `runner`, `protect-branch`, `schedule-security`, `mask-vars`, `rotate-env`, `upsert-var`, `compare-var` | the same GitLab API requests, sent through operations.do's proxy (allowlisted to the client's bound project, its runners and its ancestor groups) |
 | `deploy` / `sync` (droplet `git clone`/`fetch`), `registry-login`, `deploy --registry` | a `droplet` deploy token: read_repository + read_registry, 90 days, rotated by every deploy |
@@ -1652,11 +1591,8 @@ Deploy tokens are minted by operations.do from the connector — one project, on
 scopes, no API access — so the connector's personal token never leaves operations.do.
 `operationsdo gitlab deploy-tokens list|mint|revoke` shows and manages them.
 
-**Migrating an rc:** `operationsdo gitlab adopt [--file backup.rc ...]` checks — with the rc's own key
-and no token — that the client is bound, the GitLab API answers through operations.do, and a
-minted deploy token can read the repo; only then does it delete every `GITLAB_TOKEN*` line.
-`operationsdo gitlab init --gitlab-token` (bootstrapping a brand-new rc from CI variables) is the one command
-that still takes a token, as an explicit argument.
+`operationsdo gitlab init --gitlab-token` (writing a brand-new rc from CI variables) is the one
+command that takes a GitLab token, as an explicit argument.
 
 ## `operationsdo app <client> <subapp> …` — one app by its identity, prod or dev
 
@@ -1664,14 +1600,14 @@ Operate an app by its operations.do identity instead of an rc path. The ids live
 so the same words work for a human, CI and an LLM:
 
 ```bash
-operationsdo app trackersuite trackerapp logs core-frontend --prod --since 2h -g "email sent|smtp" -C 2
-operationsdo app trackersuite trackerapp logs core-backend --prod -f           # attach (Ctrl-C detaches)
-operationsdo app trackersuite trackerapp logs core-worker --dev -n 50          # the local compose stack
-operationsdo app trackersuite trackerapp containers --prod
-operationsdo app trackersuite trackerapp health --prod                         # HEALTHCHECK_URLS of [production]
-operationsdo app trackersuite trackerapp health --dev --port 8087              # …of [development]
-operationsdo app trackersuite trackerapp evidence --prod --since 2h -q "why 500?" -o /tmp/ev.md
-operationsdo app 22222222-… 11111111-… logs --prod                       # ids work too
+operationsdo app mysuite myapp logs core-frontend --prod --since 2h -g "email sent|smtp" -C 2
+operationsdo app mysuite myapp logs core-backend --prod -f           # attach (Ctrl-C detaches)
+operationsdo app mysuite myapp logs core-worker --dev -n 50          # the local compose stack
+operationsdo app mysuite myapp containers --prod
+operationsdo app mysuite myapp health --prod                         # HEALTHCHECK_URLS of [production]
+operationsdo app mysuite myapp health --dev --port 8087              # …of [development]
+operationsdo app mysuite myapp evidence --prod --since 2h -q "why 500?" -o /tmp/ev.md
+operationsdo app 22222222-… 11111111-… logs --prod                     # ids work too
 ```
 
 **Resolution.** `CLIENT` matches `[app] parent` / `[app] parent_id`; `SUBAPP` matches `[app] slug` /
@@ -1684,15 +1620,15 @@ list of what the repo describes — it never guesses.
 OPERATIONS_CLIENT_ID=11111111-…          ; the sub-app's id
 
 [app]
-slug = trackerapp
-parent = trackersuite
+slug = myapp
+parent = mysuite
 parent_id = 22222222-…                   ; the suite's id
 
 [development]                             ; read by --dev; no secrets, mirrored in the .example
 DEPLOYMENT = none
 COMPOSE_FILE=docker-compose.dev-common.yml docker-compose.dev-core.yml
 ENV_FILE=
-HEALTHCHECK_URLS=http://trackersuite.local/api/health,…
+HEALTHCHECK_URLS=http://mysuite.local/api/health,…
 ```
 
 **Targets.** `--prod` (default) reads `[production]` and runs over SSH. `--dev` reads
@@ -1706,22 +1642,10 @@ may fall back to the tracked `.example` (a fresh clone has no real rc).
 context, timestamps) and an unfiltered tail of each — sized to hand to an LLM. On `--dev` it keeps
 to this app's containers.
 
-**Extending.** A new subcommand is one function in `commands/digitalocean.py`:
-
-```python
-@app_command("restart-worker")
-def do_restart_worker(target: Target):
-    """Restart the queue worker."""
-    with target.shell() as sh:
-        sh.run(f"{logs_cmd._compose_base(target.config, None)} restart core-worker")
-```
-
-`@app_command` adds `--prod/--dev` and hands you a `Target` (`.config`, `.shell()`, `.is_local`).
-
 `operationsdo droplet logs` (rc-path form) has the same filters: `--container`, `-g/--grep`, `-C`, `--since`,
 `--until`, `-t`, `-f/--attach`, `--raw`, `--list`.
 
-## `operationsdo run --<section>` — local stacks from the rc (replaces `upbuild.sh`)
+## `operationsdo run --<section>` — local stacks from the rc
 
 One rc describes every environment as a section; `run` brings any of them up **on this machine**
 with the repo's compose files. No `.env` files: the section's values are exported into the
@@ -1744,8 +1668,8 @@ fresh clone with only the tracked `.example` can run any section that does not `
 
 What `run` does, in order: `compose down` + remove stale pinned containers → pick the Caddy port
 (`CADDY_HTTP_PORT`, or `CADDY_HTTP_FALLBACK_PORT` when another stack holds it — exported as
-`LOCAL_PORT_SUFFIX`) → check published host ports → add missing `HOSTS` to `/etc/hosts` (macOS:
-the system password dialog; Linux: `sudo`) → start the shared devmail if the compose uses its
+`LOCAL_PORT_SUFFIX`) → check published host ports → add missing `HOSTS` to `/etc/hosts` (macOS
+asks for your password in the system dialog) → start the shared devmail if the compose uses its
 network → `compose up --build`.
 
 | Key (in the section) | Meaning |
@@ -1755,7 +1679,7 @@ network → `compose up --build`.
 | `HOSTS` | Explicit `/etc/hosts` names. Only `.local`/`.test`/`.localhost`/`.internal` are accepted — a real domain would shadow the live site |
 | `INHERIT` | Start from another section's values (`production`). Its `https://…{prod APP_DOMAIN}` URLs are rewritten to `http://…{APP_DOMAIN}{LOCAL_PORT_SUFFIX}`, `DROPLET_*` are dropped, and `AUTO_MIGRATE` is forced to `0` |
 | `CADDY_HTTP_PORT` / `CADDY_HTTP_FALLBACK_PORT` | Browser-facing port and its fallback (80 / 8081) |
-| `DEVMAIL_COMPOSE` | Path to the shared tahidromos compose when it is not in a sibling checkout |
+| `DEVMAIL_COMPOSE` | Path to the shared devmail compose when it is not beside the repo (`../devmail` or `../*/devmail`) |
 | `${VAR}` in a value | Expanded against the section's env plus `LOCAL_PORT_SUFFIX` |
 
 ```ini
@@ -1769,8 +1693,7 @@ CADDY_HTTP_FALLBACK_PORT=8081
 
 The compose files decide what a section *can* change: anything hardcoded there (Redis, the
 queue, devmail) stays local whatever the rc says — which is how a production-data run is kept from
-sending real email or consuming the production queue. The `ops-run-sections` skill adds a section
-and adapts the compose for it.
+sending real email or consuming the production queue.
 
 ## Config keys reference
 
@@ -1780,24 +1703,24 @@ and adapts the compose for it.
 |---|---|---|
 | `DROPLET_IP` | All SSH commands | Server IP address |
 | `DROPLET_USER` | All SSH commands | SSH username |
-| `DROPLET_PASSWORD` | All SSH commands | SSH password |
+| `DROPLET_SSH_KEY_PATH` / `DROPLET_SSH_KEY_B64` | All SSH commands | The droplet's SSH private key (a file, or base64 for CI) |
+| `DROPLET_PASSWORD` | All SSH commands | SSH password — only a fallback; prefer a key and `operationsdo droplet harden` to turn passwords off |
 | `DEPLOY_PATH` | deploy, sync, restart | Remote path for the project |
 | `COMPOSE_FILE` | sync, restart, start, logs | Compose file for build-from-source mode |
 | `COMPOSE_FILE_REGISTRY` | sync, restart, start (with `--registry`) | Compose file for pre-built images |
 | `CRYPTO_TARGETS` | `crypto audit`/`rotate`/`retire-key` | Where to exec the keyring tools: `container[:/path/to/scripts/crypto_keys.py]`, space- or comma-separated. Absent = not rotatable by `operationsdo` |
-| `CRYPTO_KEY_VAR` | `crypto rotate-key` | Which rc variable(s) hold the keyring, e.g. `FINSUITE_ENCRYPTION_KEYS`; a monorepo lists its per-app copies too, comma-separated (`FINSUITE_ENCRYPTION_KEYS,FINSUITE_ENCRYPTION_KEYS_INVOICEAPP,…`): all are widened and narrowed together, the ring is read from the first, and copies that drifted apart are refused |
+| `CRYPTO_KEY_VAR` | `crypto rotate-key` | Which rc variable(s) hold the keyring, e.g. `MYSUITE_ENCRYPTION_KEYS`; a monorepo lists its per-app copies too, comma-separated (`MYSUITE_ENCRYPTION_KEYS,MYSUITE_ENCRYPTION_KEYS_APPTWO,…`): all are widened and narrowed together, the ring is read from the first, and copies that drifted apart are refused |
 | `PUBLIC_PORTS` | `verify ports` | Ports legitimately published to the world beyond 22/80/443 |
 | `ENV_FILE` | upload-env, restart, start | Name of the env file on the droplet |
 | `GITLAB_REPO_URL` | sync, deploy, build-push, check-repo | Git repository URL |
-| `OPERATIONS_GITLAB_API_KEY` | `operationsdo gitlab connectors`/`bind`/`unbind`/`clients` | operations.do key with `gitlab:read`+`gitlab:write`; lives in the operations.do monorepo's rc only |
+| `OPERATIONS_GITLAB_API_KEY` | `operationsdo gitlab connectors`/`bind`/`unbind`/`clients` | An operations.do key with `gitlab:read`+`gitlab:write` (the account owner's; not for app rcs) |
 | `GITLAB_BRANCH` | sync, deploy | Branch to deploy |
-| `GITLAB_TOKEN` | — | Not in the rc: operations.do holds GitLab access (`operationsdo gitlab bind`; `operationsdo gitlab adopt` strips an old one) |
 | `GITLAB_REGISTRY_USER` | build-push, registry-login | Registry username |
 | `CADDY_DATA_VOLUME` | certs | Docker volume name for Caddy cert data |
 | `ROOT_DOMAIN` | preflight (DNS check) | Root domain for DNS verification |
 | `ROUTING_MODE` | preflight (DNS check) | `subdomain` (checks root + api.*) or `path` (checks root only) |
-| `OPERATIONS_API_KEY` | dns, api-health, api-droplets | API key for operations.do SDK |
-| `OPERATIONS_API_URL` | dns, api-health, api-droplets | API URL for operations.do SDK |
+| `OPERATIONS_API_KEY` | `client`, `gitlab`, `app`, `do dns`, `api` | The app's operations.do API key (scoped to its client) |
+| `OPERATIONS_API_URL` | same | operations.do API URL (default `https://api.operations.do`) |
 | `INHERIT` / `HOSTS` / `DEVMAIL_COMPOSE` | `run` | Local-run plumbing: the section a run inherits, its /etc/hosts names, the devmail compose |
 
 ### Uploaded keys (sent to droplet as env file)
@@ -1825,13 +1748,13 @@ app = Dockerfile : .
 [production]
 DROPLET_IP=123.45.67.89
 DROPLET_USER=root
-DROPLET_PASSWORD=your-password
+DROPLET_SSH_KEY_PATH=devops/operationsdo/keys/prod.pem   # gitignored
 DEPLOY_PATH=/opt/myapp
 DATABASE_URL=postgres://user:pass@db:5432/mydb
 SECRET_KEY=your-secret
 ```
 
-Deploy: `bash local_deploy.sh`
+Deploy: `operationsdo stack build-push && operationsdo stack deploy --registry`
 
 ### Standard (3 services, registry deploy)
 
@@ -1852,7 +1775,7 @@ worker = backend/Dockerfile.worker : backend
 [production]
 DROPLET_IP=123.45.67.89
 DROPLET_USER=root
-DROPLET_PASSWORD=your-password
+DROPLET_SSH_KEY_PATH=devops/operationsdo/keys/prod.pem   # gitignored
 DEPLOY_PATH=/opt/myapp
 SQLALCHEMY_DATABASE_URI=postgresql://...
 REDIS_URL=redis://redis:6379
@@ -1860,7 +1783,7 @@ NEXTAUTH_SECRET=your-secret
 NEXT_PUBLIC_API_URL=https://api.example.com
 ```
 
-Deploy: `bash local_deploy.sh` (builds locally, pulls on droplet)
+Deploy: `operationsdo stack build-push && operationsdo stack deploy --registry` (builds on your Mac, the droplet pulls)
 
 ### Large (5 services, path-based routing)
 
@@ -1884,7 +1807,7 @@ aiservice-worker = aiservice/Dockerfile : aiservice
 [production]
 DROPLET_IP=203.0.113.10
 DROPLET_USER=root
-DROPLET_PASSWORD=your-password
+DROPLET_SSH_KEY_PATH=devops/operationsdo/keys/prod.pem   # gitignored
 DEPLOY_PATH=/opt/bigapp
 SQLALCHEMY_DATABASE_URI=postgresql://...
 REDIS_URL=redis://redis:6379/2
@@ -1893,7 +1816,7 @@ AI_SERVICE_URL=http://aiservice:8003
 NEXT_PUBLIC_API_URL=https://bigapp.example.com/backend/api/v1
 ```
 
-Deploy: `bash local_deploy.sh`
+Deploy: `operationsdo stack build-push && operationsdo stack deploy --registry`
 
 ### Multi-environment (staging + production)
 
@@ -1914,7 +1837,7 @@ worker = backend/Dockerfile.worker : backend
 GITLAB_BRANCH=master
 DROPLET_IP=123.45.67.89
 DROPLET_USER=root
-DROPLET_PASSWORD=prod-password
+DROPLET_SSH_KEY_PATH=devops/operationsdo/keys/prod.pem   # gitignored
 DEPLOY_PATH=/opt/myapp
 ENVIRONMENT=production
 
@@ -1922,15 +1845,14 @@ ENVIRONMENT=production
 GITLAB_BRANCH=develop
 DROPLET_IP=123.45.67.90
 DROPLET_USER=root
-DROPLET_PASSWORD=staging-password
+DROPLET_SSH_KEY_PATH=devops/operationsdo/keys/staging.pem   # gitignored
 DEPLOY_PATH=/opt/myapp-staging
 ENVIRONMENT=staging
 ```
 
 ```bash
-bash local_deploy.sh                           # production
-operationsdo --target staging build-push                 # build for staging
-operationsdo --target staging deploy --registry          # deploy to staging
+operationsdo stack build-push && operationsdo stack deploy --registry                        # production
+operationsdo --target staging stack build-push && operationsdo --target staging stack deploy --registry   # staging
 ```
 
 ---
@@ -1977,8 +1899,6 @@ can be active while a container publishes a database to the world: Docker insert
 its own iptables rules ahead of ufw's INPUT chain, so a `0.0.0.0` binding is
 reachable whatever `ufw status` reports. `ports` lists what Docker actually binds
 and fails on anything outside 22/80/443 (widen with `PUBLIC_PORTS` in the rc).
-A leaked CI container once published two Postgres, two Redis and four MinIO ports
-from a production droplet for three days while every other check stayed green.
 
 The old app keeps its default `*.ondigitalocean.app` ingress after step 5, so it
 remains a working rollback target until you delete it.
@@ -1993,7 +1913,8 @@ operationsdo stack deploy --registry          # or: operationsdo stack deploy (b
 ### Day-to-day deploy (recommended)
 
 ```bash
-bash local_deploy.sh           # build locally + deploy via registry
+operationsdo stack build-push            # build on your Mac, push to the registry
+operationsdo stack deploy --registry     # the droplet pulls and restarts
 ```
 
 ### Quick env update (no rebuild)
@@ -2005,59 +1926,9 @@ operationsdo stack upload-env && operationsdo stack restart --registry
 ### Debug a running deployment
 
 ```bash
-operationsdo droplet status                     # containers + disk
-### View logs on droplet
-
-```bash
-operationsdo droplet logs backend -n 200       # latest backend logs (uses registry compose)
+operationsdo droplet status                      # containers + disk
+operationsdo droplet logs backend -n 200         # latest backend logs
 operationsdo droplet logs backend -f             # follow live
-operationsdo droplet logs --list                 # container status
 operationsdo droplet logs --since 1h             # last hour
-```
-operationsdo droplet ssh                        # interactive shell
-```
-
-### Set up a new dev machine
-
-```bash
-operationsdo gitlab init --gitlab-token $GITLAB_TOKEN    # download config from CI/CD
-```
-
----
-
-## Project structure
-
-```
-operationsdo-cli/
-├── pyproject.toml
-├── mac_install.sh
-├── README.md
-└── src/
-    └── operations/
-        ├── __init__.py
-        ├── cli.py              # Click command group + build-push
-        ├── config.py           # .operationsdorc loader + [images] parser
-        ├── ssh.py              # Paramiko SSH wrapper
-        ├── api_client.py       # operations.do SDK client
-        ├── do_client.py        # DigitalOcean v2 API client (doctl replacement)
-        └── commands/
-            ├── __init__.py
-            ├── deploy.py       # Full deploy orchestrator
-            ├── cleanup.py      # Docker cleanup
-            ├── sync.py         # Git clone/update
-            ├── upload_env.py   # Env file upload
-            ├── restart.py      # Compose restart
-            ├── start.py        # Compose start
-            ├── logs.py         # Log tailing
-            ├── registry.py     # GitLab registry login
-            ├── certs.py        # Certificate inspection
-            ├── setup.py        # Droplet Docker install
-            ├── preflight.py    # Preflight check runner
-            ├── init_config.py  # Download config from GitLab CI/CD
-            ├── ci_vars.py      # Push config to GitLab CI/CD
-            ├── dns.py          # DNS management
-            ├── api_health.py   # API health checks
-            ├── api_droplets.py # Droplet queries
-            ├── apps.py         # App Platform (replaces `doctl apps`)
-            └── databases.py    # Managed DBs + trusted sources (replaces `doctl databases`)
+operationsdo droplet ssh                         # interactive shell
 ```

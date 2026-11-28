@@ -16,7 +16,7 @@ from operationsdo_sdk import OperationsdoApiClient, OperationsError
 DEFAULT_API = "https://api.operations.do/api/v1"
 
 CLIENT_ID_KEYS = ("OPERATIONS_GITLAB_CLIENT", "OPERATIONS_CLIENT_ID", "OPERATIONS_CLIENT")
-#: OPERATIONS_GITLAB_API_KEY first in both: in the ops repo it is the account-wide
+#: OPERATIONS_GITLAB_API_KEY first in both: in the operations.do repo it is the account-wide
 #: gitlab:write key; in an app rc it is a key scoped to OPERATIONS_GITLAB_CLIENT.
 ACCOUNT_KEYS = ("OPERATIONS_GITLAB_API_KEY", "OPERATIONS_API_KEY")
 CLIENT_KEYS = ("OPERATIONS_GITLAB_API_KEY", "OPERATIONS_API_KEY")
