@@ -1,0 +1,24 @@
+.venv/
+__pycache__/
+*.egg-info/
+dist/
+build/
+
+# ── secrets ─────────────────────────────────────────────────────────────────
+# This is the tool that GENERATES ssh keys (`ops setup-key`) and WRITES rc files
+# (`ops rotate-env`, `ops crypto`), so a stray .pem or a filled-in
+# .operationsdorc is likelier here than anywhere else — and nothing was stopping
+# one being committed. A history scan on 2026-09-11 found none.
+*.pem
+*.pem.pub
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+*.operationsdorc
+*.operationsdorc.bak.*
+!*.operationsdorc.example
+.env
+.env.*
+!.env.example
