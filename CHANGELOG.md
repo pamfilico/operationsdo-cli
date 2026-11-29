@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.49.0 — 2026-11-29
+
+### Added
+- `operationsdo do spaces cdn ensure BUCKET --domain HOST` — serve a bucket through DigitalOcean's
+  CDN on your own hostname, built by operations.do (`POST /do/spaces/cdn`): a Let's Encrypt
+  certificate (zone must be DNS-hosted by DigitalOcean), the CDN endpoint for the bucket's origin,
+  and the CNAME — each created or reused, nothing else touched. `--region`, `--ttl`
+  (60/600/3600/86400/604800), `--wait` (re-runs while the certificate is pending, default 300 s),
+  `--dry-run`, `--json`, `--api-url`.
+- `operationsdo do spaces cdn list` — the account's CDN endpoints with certificate state
+  (`GET /do/spaces/cdn`).
+
+### Changed
+- Pins `operationsdo-sdk-python` v0.8.0 (`do.spaces.ensure_cdn` / `cdn_endpoints`).
+
 ## 0.48.1 — 2026-11-29
 
 ### Fixed

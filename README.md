@@ -1287,6 +1287,25 @@ operationsdo do spaces copy media/videos/ archive/2026/videos/ --acl public-read
 operationsdo do spaces copy media/videos/ archive/2026/videos/ --acl public-read
 ```
 
+#### `operationsdo do spaces cdn list` / `cdn ensure BUCKET --domain HOST [--region fra1] [--ttl 3600] [--wait 300] [--dry-run] [--json]`
+
+`cdn ensure` serves a bucket through DigitalOcean's CDN on your own hostname. operations.do (which
+holds the DigitalOcean token) creates or reuses, in order: a Let's Encrypt certificate for the
+hostname (its zone must be DNS-hosted by DigitalOcean — checked first), the CDN endpoint for
+`<bucket>.<region>.digitaloceanspaces.com` with that hostname + certificate + ttl, and
+`CNAME <host> → <bucket>.<region>.cdn.digitaloceanspaces.com.`. Run it twice and nothing changes.
+Nothing else is touched: another record at the hostname, or the hostname on another bucket's
+endpoint, is refused. A new certificate takes a minute or two; the command re-runs until it is
+issued (up to `--wait` seconds, exit 1 if it is still pending). A client-scoped key needs
+`client:<slug>:write` and `client:<slug>:dns:<zone-or-name>:write`. `cdn list` shows the account's
+endpoints with each certificate's state (a client key sees its own buckets' only).
+
+```bash
+operationsdo do spaces cdn ensure myapp-assets --domain media.example.com --dry-run
+operationsdo do spaces cdn ensure myapp-assets --domain media.example.com
+operationsdo do spaces cdn list
+```
+
 #### `operationsdo do spaces keys` / `key-create` / `key-delete` / `key-rotate`
 
 `keys` shows every Spaces key and what it may reach (`bucket:permission`, or `*ALL*` for a

@@ -936,3 +936,115 @@ def copy_objects(ctx, source, destination, region, acl, skip_existing, dry_run, 
          f"({_human(data.get('bytes') or 0)})")
     if data.get("failed"):
         ctx.exit(1)
+
+
+# ── a bucket behind the CDN on a custom domain, through operations.do ─────────────────────────
+
+CDN_TTLS = ("60", "600", "3600", "86400", "604800")
+#: Between two ensure calls while the certificate is still being issued.
+CDN_RETRY_SLEEP = 10.0
+
+
+@spaces_group.group("cdn")
+def cdn_group():
+    """CDN endpoints in front of Spaces buckets, on your own domain (via operations.do)."""
+
+
+@cdn_group.command("list")
+@click.option("--api-url", default=None, help="Override OPERATIONS_API_URL (e.g. http://localhost:7010).")
+@click.option("--json", "as_json", is_flag=True, help="Emit operations.do's answer as JSON.")
+@click.pass_context
+def cdn_list(ctx, api_url, as_json):
+    """The account's CDN endpoints: origin, CDN host, custom domain, ttl, certificate state.
+
+    A client-scoped OPERATIONS_API_KEY sees only its own buckets' endpoints.
+    """
+    api = _copy_api(ctx, api_url)
+    spaces_api = api.sdk.do.spaces
+    data = (spaces_api.cdn_endpoints() if hasattr(spaces_api, "cdn_endpoints")
+            else api.get("/do/spaces/cdn"))
+    rows = data.get("endpoints") or []
+    if as_json:
+        click.echo(json.dumps(data, indent=2))
+        return
+    if not rows:
+        click.echo("No CDN endpoints.")
+        return
+    click.echo(f"{'ORIGIN':48s}  {'CUSTOM DOMAIN':28s}  {'TTL':>6s}  CERTIFICATE")
+    for row in rows:
+        cert = (f"{row.get('certificate_state') or '?'} ({row['certificate_id']})"
+                if row.get("certificate_id") else "-")
+        click.echo(f"{row.get('origin') or '':48s}  {row.get('custom_domain') or '-':28s}  "
+                   f"{row.get('ttl') or '':>6}  {cert}")
+
+
+def _cdn_line(label: str, row: dict | None, describe: str) -> None:
+    if row:
+        click.echo(f"{label:12s} {row.get('action') or '':14s} {describe}")
+
+
+@cdn_group.command("ensure")
+@click.argument("bucket")
+@click.option("--domain", required=True, help="Your hostname for the CDN, e.g. media.example.com.")
+@click.option("--region", default="fra1", show_default=True, type=click.Choice(REGIONS))
+@click.option("--ttl", default="3600", show_default=True, type=click.Choice(CDN_TTLS),
+              help="CDN cache TTL in seconds.")
+@click.option("--wait", "wait_seconds", default=300, show_default=True, type=int,
+              help="Seconds to keep re-running while the certificate is being issued (0 = once).")
+@click.option("--dry-run", is_flag=True, help="Report what would be created or changed; change nothing.")
+@click.option("--api-url", default=None, help="Override OPERATIONS_API_URL (e.g. http://localhost:7010).")
+@click.option("--json", "as_json", is_flag=True, help="Emit operations.do's answer as JSON.")
+@click.pass_context
+def cdn_ensure(ctx, bucket, domain, region, ttl, wait_seconds, dry_run, api_url, as_json):
+    """Serve BUCKET through DigitalOcean's CDN at https://DOMAIN — idempotent.
+
+    operations.do (which holds the DigitalOcean token) creates or reuses, in order:
+
+    \b
+      1. a Let's Encrypt certificate for DOMAIN (its zone must be DNS-hosted by DigitalOcean),
+      2. the CDN endpoint for <bucket>.<region>.digitaloceanspaces.com with DOMAIN + certificate,
+      3. CNAME DOMAIN -> <bucket>.<region>.cdn.digitaloceanspaces.com.
+
+    \b
+      operationsdo do spaces cdn ensure myapp-assets --domain media.example.com
+
+    Nothing else is touched: another record at DOMAIN, or DOMAIN on another bucket's endpoint, is
+    refused. A new certificate takes a minute or two; the command re-runs until it is issued (up
+    to --wait seconds). A client-scoped key needs client:<slug>:write and
+    client:<slug>:dns:<zone-or-name>:write.
+    """
+    api = _copy_api(ctx, api_url)
+    spaces_api = api.sdk.do.spaces
+    domain = domain.strip().lower().rstrip(".")
+    args = dict(region=region, ttl=int(ttl), dry_run=dry_run)
+
+    def call():
+        if hasattr(spaces_api, "ensure_cdn"):
+            return spaces_api.ensure_cdn(bucket, domain, **args)
+        return api.post("/do/spaces/cdn", {"bucket": bucket, "domain": domain, **args})
+
+    _say(f"→ {'planning' if dry_run else 'ensuring'} {bucket} ({region}) at https://{domain} "
+         "on operations.do …")
+    deadline = time.monotonic() + max(0, wait_seconds)
+    data = call()
+    while data.get("status") == "pending_certificate" and time.monotonic() < deadline:
+        _say(f"   certificate {(data.get('certificate') or {}).get('id')} still pending — "
+             f"retrying in {int(CDN_RETRY_SLEEP)}s")
+        time.sleep(CDN_RETRY_SLEEP)
+        data = call()
+
+    if as_json:
+        click.echo(json.dumps(data, indent=2))
+    else:
+        cert, endpoint, record = (data.get("certificate"), data.get("endpoint"),
+                                  data.get("dns_record"))
+        _cdn_line("certificate", cert, f"{(cert or {}).get('id') or '(new)'} "
+                                       f"{(cert or {}).get('state') or ''}".rstrip())
+        _cdn_line("endpoint", endpoint, f"{(endpoint or {}).get('origin')} → "
+                                        f"{(endpoint or {}).get('custom_domain')}")
+        _cdn_line("dns", record, f"{(record or {}).get('type')} {(record or {}).get('fqdn')} → "
+                                 f"{(record or {}).get('data')}")
+        click.echo(f"cdn url      {data.get('cdn_url')}  ({data.get('status')})")
+    if data.get("status") == "pending_certificate":
+        _say(click.style(f"!  {data.get('problem')}", fg="yellow"))
+        ctx.exit(1)
