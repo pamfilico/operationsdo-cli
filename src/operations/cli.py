@@ -33,6 +33,8 @@ from operations.commands.digitalocean import digitalocean_group
 from operations.commands import digitalocean_spaces  # noqa: F401  (attaches `spaces` to it)
 from operations.commands.run import run_cmd
 from operations.commands.cicd import cicd_group
+from operations.commands.doctor import doctor_cmd
+from operations.commands.update import maybe_print_update_notice, update_cmd
 
 SSH_KEYS = ["DROPLET_IP", "DROPLET_USER", "DROPLET_PASSWORD"]
 
@@ -79,6 +81,8 @@ def cli(ctx, target, config_path, dry_run, verbose, timing, preflight):
     ctx.obj["target"] = target
     ctx.obj["config_path"] = config_path
     init_timing(enabled=timing, project=Path.cwd().name)
+    # Once a day, on a terminal: say when a newer release exists (operations.commands.update).
+    maybe_print_update_notice(ctx.invoked_subcommand)
     # Defer config loading — commands that don't need it (e.g. init) skip it.
     path = find_config(config_path, target)
     if path.exists():
@@ -118,6 +122,10 @@ cli.add_command(digitalocean_group)
 cli.add_command(run_cmd)
 # Which CI/CD steps this project runs — the rc's optional [cicd] section
 cli.add_command(cicd_group)
+
+# This machine, not the repo: what is installed, what is missing, how to get it; and self-update.
+cli.add_command(doctor_cmd)
+cli.add_command(update_cmd)
 
 # Redis/Valkey clusters ask different questions than Postgres ones.
 cli.add_command(redis_group)

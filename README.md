@@ -7,9 +7,9 @@
 <p align="center"><a href="https://operations.do">operations.do</a> · <strong>One command line for deploying, hardening and running your servers — driven by one <code>.operationsdorc</code> per project.</strong></p>
 
 <p align="center">
-  <img alt="version: 0.44.3" src="https://img.shields.io/badge/version-0.44.3-00D26A?labelColor=0E1217">
+  <img alt="version: 0.46.0" src="https://img.shields.io/badge/version-0.46.0-00D26A?labelColor=0E1217">
   <img alt="python: 3.10+" src="https://img.shields.io/badge/python-3.10%2B-00D26A?labelColor=0E1217">
-  <img alt="platform: macOS" src="https://img.shields.io/badge/platform-macOS-00D26A?labelColor=0E1217">
+  <img alt="platform: macOS | Linux" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-00D26A?labelColor=0E1217">
   <img alt="license: MIT" src="https://img.shields.io/badge/license-MIT-00D26A?labelColor=0E1217">
 </p>
 
@@ -18,23 +18,37 @@ compose app to a DigitalOcean droplet, hardens and verifies that droplet, and ma
 and the app's operations.do client — all from one `.operationsdorc` file in the project. Compose
 files, env files, deploy paths and service names are all configurable; nothing is tied to one project.
 
-## Installation (macOS)
+## Installation
 
-The CLI is tested on **macOS**. It is installed from GitHub with [pipx](https://pipx.pypa.io); it is
-not on PyPI.
+macOS and Linux (Manjaro/Arch, Debian/Ubuntu, Fedora). The CLI is installed from GitHub with
+[pipx](https://pipx.pypa.io); it is not on PyPI.
 
 ```bash
-brew install pipx && pipx ensurepath        # once; open a new terminal afterwards
-pipx install "git+https://github.com/pamfilico/operationsdo-cli.git@v0.44.3"
-operationsdo --help
+curl -fsSL https://raw.githubusercontent.com/pamfilico/operationsdo-cli/main/install.sh | bash
 ```
 
-Requirements: Python 3.10+ and `git` (both come with the Xcode command line tools, or `brew install
-python git`).
+The installer needs Python 3.10+, `git` and `pipx`. When one is missing it installs them with your OS's
+package manager (sudo asks for your password) and puts pipx's bin directory on your PATH (`pipx ensurepath`).
+`--no-prerequisites` makes it only say what is missing. What it runs:
 
-**Upgrade** to a newer release: the same command with its tag and `--force`, e.g.
-`pipx install --force "git+https://github.com/pamfilico/operationsdo-cli.git@v0.44.3"`.
-Releases: [CHANGELOG.md](CHANGELOG.md). **Remove:** `pipx uninstall operationsdo-cli`.
+| OS | Prerequisites |
+|---|---|
+| macOS | `brew install python pipx git` |
+| Manjaro / Arch | `sudo pacman -S --needed --noconfirm python python-pipx git` |
+| Debian / Ubuntu | `sudo apt-get install -y python3 pipx git` |
+| Fedora | `sudo dnf install -y python3 pipx git` |
+
+It ends by running **`operationsdo doctor`**, which checks the rest of the machine (Docker and its daemon,
+compose, buildx, ssh, the Postgres client tools, Claude Code, a DigitalOcean token, the rc's operations.do)
+and prints the install command for whatever is missing, for your OS. Run it again any time.
+
+- **Upgrade:** `operationsdo update` (`--check` only looks; `--version v0.46.0` installs that release).
+  Once a day an interactive command also says when a newer release exists; `OPERATIONSDO_NO_UPDATE_CHECK=1`
+  turns that off (it is always off in CI).
+- **Pin a release:** `curl -fsSL …/install.sh | bash -s -- --version v0.46.0`, or
+  `pipx install --force "git+https://github.com/pamfilico/operationsdo-cli.git@v0.46.0"`.
+- **From a checkout:** `./install.sh --local`. **Remove:** `pipx uninstall operationsdo-cli`.
+  Releases: [CHANGELOG.md](CHANGELOG.md).
 
 Developing the CLI itself: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
 
@@ -69,6 +83,8 @@ Commands are grouped by what they act on: `operationsdo <namespace> <command>`. 
 | `run` | the app's local stack, from an rc section | `operationsdo run --dev` · `--staging-local` · `--<section>` |
 | `rc` | the `.operationsdorc` file itself | show, list, keys, health, describe, stamp |
 | `health` | is this repo's setup sound | rc, droplet (no subject: both) |
+| `doctor` | is this machine ready: tools installed, and how to install what is missing | — |
+| `update` | upgrade operationsdo itself to the latest release | `--check`, `--version` |
 | `cicd` | which CI/CD steps the project runs (`[cicd]` in the rc) | status, apply |
 | `crypto` | the encryption key for credentials stored at rest | new-key, install-master, status, audit, rotate, rotate-key, retire-key |
 | `queue` | work and dead-letter queues on a Redis/Valkey cluster | list, export |

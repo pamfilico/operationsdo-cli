@@ -70,6 +70,15 @@ PG_BIN_SEARCH_GLOBS = (
     "/usr/lib/postgresql/*/bin",
 )
 
+#: How to install the Postgres client tools, per OS family. `operationsdo doctor` shows the line for
+#: this machine; `require_pg_tool` shows them all.
+PG_INSTALL_HINTS = {
+    "macOS": 'brew install libpq && export PATH="$(brew --prefix libpq)/bin:$PATH"',
+    "Manjaro/Arch": "sudo pacman -S --needed postgresql-libs",
+    "Debian/Ubuntu": "sudo apt-get install postgresql-client",
+    "Fedora": "sudo dnf install postgresql",
+}
+
 #: Schemas that belong to the server, not to the application.
 SYSTEM_SCHEMAS = ("pg_catalog", "information_schema", "pg_toast")
 
@@ -138,9 +147,7 @@ def require_pg_tool(name: str) -> str:
     raise click.ClickException(
         f"{name} not found.\n"
         "Install the PostgreSQL client tools:\n"
-        "  macOS:  brew install libpq\n"
-        '          export PATH="$(brew --prefix libpq)/bin:$PATH"\n'
-        "  Debian: apt-get install postgresql-client"
+        + "".join(f"  {label + ':':<13} {hint}\n" for label, hint in PG_INSTALL_HINTS.items()).rstrip("\n")
     )
 
 

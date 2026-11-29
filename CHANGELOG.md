@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.46.0 — 2026-11-29
+
+### Added
+- `install.sh`: a one-line installer for macOS and Linux (Manjaro/Arch, Debian/Ubuntu, Fedora):
+  `curl -fsSL https://raw.githubusercontent.com/pamfilico/operationsdo-cli/main/install.sh | bash`.
+  It installs missing prerequisites (Python 3.10+, git, pipx) with the OS's package manager through sudo
+  (`--no-prerequisites`: only say what is missing), runs `pipx ensurepath`, installs with pipx, and runs
+  `operationsdo doctor`. `--version vX.Y.Z` pins a release, `--local`
+  installs from a checkout. `mac_install.sh` now calls `install.sh --local`.
+- `operationsdo doctor`: checks this machine (Python, PATH, git, ssh, Docker + daemon + compose + buildx,
+  psql/pg_dump, Claude Code, a DigitalOcean token, the rc's operations.do, the latest release) and prints
+  the install line for this OS for each gap. Exit 1 only when Python or git is missing; `--strict` also on
+  warnings; `--offline` skips the network checks.
+- `operationsdo update`: upgrades a pipx install to the latest release (`--check`, `--version`). Releases are
+  listed with `git ls-remote` on the public repo (no token). Interactive commands print a one-line notice
+  at most once a day when a newer release exists; never in CI, or with `OPERATIONSDO_NO_UPDATE_CHECK=1`.
+
+### Changed
+- The missing-`pg_dump` message lists Manjaro/Arch (`postgresql-libs`) and Fedora too.
+- README: "Installation" covers macOS and Linux; platform badge `macOS | Linux`.
+
 ## 0.45.1 — 2026-11-28
 
 ### Fixed
@@ -8,8 +29,8 @@
 
 ### Changed
 - Releases publish to GitHub from CI on every `v*` tag (`GITHUB_DEPLOY_KEY` is no longer a protected
-  variable, so unprotected tags get it). The registry upload uses `--skip-existing`, so re-running a
-  tag pipeline is harmless.
+  variable, so unprotected tags get it). Re-running a tag pipeline is harmless: the registry upload
+  treats an already-uploaded version as success.
 
 ## 0.45.0 — 2026-11-28
 
