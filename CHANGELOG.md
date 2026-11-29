@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.48.1 — 2026-11-29
+
+### Fixed
+- The 0.48.0 tag was not published to GitHub: `smtp2go` help text and tests used internal app names. Now
+  neutral examples; no behaviour change.
+
+## 0.48.0 — 2026-11-29
+
+### Added
+- `operationsdo smtp2go` — SMTP2GO API keys held by operations.do and what each one reaches, discovered
+  from SMTP2GO (never from the label): `list`, `add LABEL` (key from a hidden prompt or `--key-stdin`,
+  never argv; checked, encrypted, read at once), `show KEY` (account → sub-accounts → sender domains with
+  DKIM / return-path / tracking, SMTP users, API keys), `domains`, `sync [KEY]`, `rotate KEY` (a new key on
+  the same row, history kept), `rename`, `activate` / `deactivate`, `remove --yes`. `--json` everywhere.
+  Credential: `--token`, `$OPERATIONS_SMTP2GO_API_KEY`, the rc's `OPERATIONS_SMTP2GO_API_KEY`, then
+  `OPERATIONS_API_KEY` (needs `smtp2go:read` / `smtp2go:write`). Read-only toward SMTP2GO for now.
+
 ## 0.47.0 — 2026-11-29
 
 ### Added

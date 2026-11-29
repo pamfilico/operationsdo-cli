@@ -29,6 +29,7 @@ from operations.commands.spaces import spaces_group
 from operations.commands.crypto_keys import crypto_group
 from operations.commands.client_sync import client_group
 from operations.commands.gitlab import gitlab_group
+from operations.commands.smtp2go import smtp2go_group
 from operations.commands.digitalocean import digitalocean_group
 from operations.commands import digitalocean_spaces  # noqa: F401  (attaches `spaces` to it)
 from operations.commands.run import run_cmd
@@ -116,6 +117,7 @@ cli.add_command(crypto_group)
 cli.add_command(client_group)
 # GitLab through operations.do: the token lives there, not in this rc.
 cli.add_command(gitlab_group)
+cli.add_command(smtp2go_group)
 # One app by its operations.do identity: operationsdo app <client> <subapp> logs --prod|--dev
 cli.add_command(digitalocean_group)
 # Local stacks from rc sections: operationsdo run --dev | --staging-local
