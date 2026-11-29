@@ -122,6 +122,8 @@ def _print_tree(detail: dict) -> None:
         usage = f"  {cycle.get('used')}/{cycle.get('max')} emails" if cycle.get("max") is not None else ""
         click.echo(click.style(f"\n  {account.get('name') or account.get('email') or '-'}", bold=True)
                    + f"  ({kind}{', ' + account['status'] if account.get('status') else ''}){usage}")
+        for held in account.get("held_keys") or []:
+            click.echo(f"    own key  {held['label']} {held['key_hint']}  (added directly; SMTP2GO lists it here)")
         for domain in account.get("domains") or []:
             click.echo(f"    domain   {domain['fulldomain']:32s} DKIM {_tick(domain['dkim']['verified'])}  "
                        f"return-path {_tick(domain['return_path']['verified'])}  "
@@ -147,8 +149,18 @@ def list_cmd(api, as_json):
         return _dump(rows)
     if not rows:
         click.echo("No SMTP2GO keys yet. Add one: operationsdo smtp2go add <label>")
+    # A sub-account's own key (SMTP2GO lists it on a master's sub-account) is printed under that master.
+    nested: dict[str, list] = {}
     for row in rows:
+        if row.get("nested_under"):
+            nested.setdefault(row["nested_under"].get("master_key_id") or "", []).append(row)
+    for row in rows:
+        if row.get("nested_under"):
+            continue
         click.echo(_summary_line(row))
+        for child in nested.get(row["id"], []):
+            under = child["nested_under"].get("account_name") or child["nested_under"].get("subaccount_id")
+            click.echo(f"  ↳ {child['label']} {child['key_hint']}  — own key of sub-account {under}")
 
 
 @smtp2go_group.command("add")

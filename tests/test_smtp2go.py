@@ -25,7 +25,7 @@ DETAIL = {
          "domains": [{"fulldomain": "two.example", "dkim": {"verified": False}, "return_path": {"verified": True},
                       "tracking": {"verified": None, "domain": None}}],
          "smtp_users": [{"username": "two-prod", "status": "allowed", "sending_allowed": True}],
-         "api_keys": []},
+         "api_keys": [], "held_keys": [{"label": "two own key", "key_hint": "api-…FFFF"}]},
     ],
 }
 
@@ -37,7 +37,10 @@ class FakeApi:
     def get(self, path, **kw):
         self.calls.append(("GET", path, None))
         if path == "/smtp2go/keys":
-            return [{k: v for k, v in DETAIL.items() if k != "accounts"}]
+            return [{k: v for k, v in DETAIL.items() if k != "accounts"},
+                    {"id": "k2", "label": "two own key", "key_hint": "api-…FFFF", "is_active": True, "last_error": None,
+                     "subaccounts": 0, "domains": ["two.example"], "smtp_users": 1, "api_keys": 0, "cycle": None,
+                     "nested_under": {"master_key_id": "k1", "account_name": "two", "subaccount_id": "sub9"}}]
         if path == "/smtp2go/domains":
             return [{**DETAIL["accounts"][0]["domains"][0], "account": {"kind": "account", "name": "agency.example"},
                      "key": {"label": "agency.example"}}]
@@ -117,3 +120,12 @@ def test_no_credential_says_how_to_get_one(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     result = run("list")
     assert result.exit_code == 1 and "smtp2go:read" in result.output
+
+
+def test_a_subaccounts_own_key_is_listed_under_its_master(fake):
+    output = run("list").output
+    lines = output.splitlines()
+    master = next(i for i, line in enumerate(lines) if line.startswith("agency.example"))
+    assert "↳ two own key api-…FFFF  — own key of sub-account two" in lines[master + 2]
+    assert not any(line.startswith("two own key") for line in lines)
+    assert "own key  two own key" in run("show", "agency.example").output

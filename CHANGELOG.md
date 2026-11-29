@@ -1,6 +1,13 @@
 # Changelog
 
 
+## 0.49.2 — 2026-11-29
+
+### Changed
+- `operationsdo smtp2go list` prints a sub-account's own key under its master key, and `show` names it
+  inside that sub-account — operations.do discovers the link from SMTP2GO (the master lists the key's id
+  on the sub-account), never from labels.
+
 ## 0.49.1 — 2026-11-29
 
 ### Fixed
