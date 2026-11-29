@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.47.0 — 2026-11-29
+
+### Added
+- `operationsdo do spaces copy SRC[/PREFIX] DST[/PREFIX]` — copy every object under a prefix to
+  another bucket/prefix, server side: operations.do (`POST /do/spaces/copy`) runs S3 CopyObject in
+  the region, so no bytes pass through the laptop and no DigitalOcean credential is needed here.
+  `--acl private|public-read`, `--skip-existing` (default) / `--overwrite`, `--dry-run`, `--json`,
+  `--api-url`, and `--key` / `--keys-from FILE` to copy only the listed objects (relative keys, full
+  keys or public URLs). `OPERATIONS_API_URL` / `OPERATIONS_API_KEY` from the environment beat the
+  rc. Table or JSON on stdout, progress on stderr, exit 1 if any object failed. Uses the SDK's
+  `do.spaces.copy` (0.7.0) and falls back to the same POST on an older SDK (the pin stays on v0.6.2
+  until 0.7.0 is published). (0.46.0 is held by the unmerged install/doctor/update branch.)
+
 ## 0.46.0 — 2026-11-29
 
 ### Added

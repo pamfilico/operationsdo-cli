@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "operationsdo-cli"
-version = "0.46.0"
+version = "0.47.0"
 description = "Deploy and operate apps on DigitalOcean droplets from one rc file — deploys, hardening, verification, DNS and GitLab through operations.do"
 readme = "README.md"
 license = {text = "MIT"}
@@ -15,7 +15,7 @@ dependencies = [
     "paramiko>=3.0",
     "requests>=2.28",
     # The only HTTP client for operations.do. Public, token-free; pinned to a release tag.
-    "operationsdo-sdk-python @ git+https://github.com/pamfilico/operationsdo-sdk-python.git@v0.6.2",
+    "operationsdo-sdk-python @ git+https://github.com/pamfilico/operationsdo-sdk-python.git@v0.7.0",
 ]
 
 classifiers = [

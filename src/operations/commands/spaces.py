@@ -31,6 +31,7 @@ import datetime
 import hashlib
 import hmac
 import json
+import os
 import time
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
@@ -39,6 +40,7 @@ from urllib.parse import quote
 import click
 import requests
 
+from operations.api_client import OpsApiClient
 from operations.do_client import client_from_ctx
 
 #: Where Spaces exists. Buckets are per-region and the name must be free in the
@@ -815,3 +817,122 @@ def rotate_spaces_key(ctx, bucket, name, permission, keep_old, yes, as_json):
             "access_key": new_key["access_key"], "secret_key": new_key["secret_key"],
             "revoked": revoked,
         }, indent=2))
+
+
+# ── copy, server side, through operations.do ────────────────────────────────
+
+
+def _bucket_and_prefix(spec: str) -> tuple[str, str]:
+    """``bucket/some/prefix`` → (``bucket``, ``some/prefix/``); ``bucket`` → (``bucket``, ``""``)."""
+    bucket, _, prefix = spec.strip().strip("/").partition("/")
+    prefix = prefix.strip("/")
+    return bucket, f"{prefix}/" if prefix else ""
+
+
+def _copy_api(ctx, api_url: str | None):
+    """The operations.do client for `copy`: OPERATIONS_API_URL / OPERATIONS_API_KEY from the
+    environment first (so a one-off run against a local operations.do needs no rc edit), then the
+    rc; --api-url beats both."""
+    config = ctx.obj.get("config") or {}
+    key = (os.environ.get("OPERATIONS_API_KEY") or config.get("OPERATIONS_API_KEY") or "").strip()
+    url = (api_url or os.environ.get("OPERATIONS_API_URL") or config.get("OPERATIONS_API_URL")
+           or "").strip()
+    if not key or not url:
+        raise click.UsageError(
+            "copy runs on operations.do: set OPERATIONS_API_KEY and OPERATIONS_API_URL (rc or "
+            "environment), or pass --api-url.")
+    if "localhost" in url or "127.0.0.1" in url:
+        _say(f"target: {url}  ← LOCAL operations.do")
+    return OpsApiClient(url, key)
+
+
+def _relative_keys(lines: list[str], source_prefix: str) -> list[str] | None:
+    """The --key/--keys-from entries as keys relative to the source prefix, or None when none were
+    given. A full key or a public URL is cut to what follows the source prefix."""
+    out = []
+    for line in lines:
+        entry = line.strip()
+        if not entry or entry.startswith("#"):
+            continue
+        if source_prefix and source_prefix in entry:
+            entry = entry.split(source_prefix, 1)[1]
+        out.append(entry.lstrip("/"))
+    return sorted(set(out)) if (out or lines) else None
+
+
+@spaces_group.command("copy")
+@click.argument("source")
+@click.argument("destination")
+@click.option("--region", default="fra1", show_default=True, type=click.Choice(REGIONS),
+              help="Region of BOTH buckets (a cross-region copy is refused).")
+@click.option("--acl", default="private", show_default=True,
+              type=click.Choice(["private", "public-read"]), help="ACL of the copied objects.")
+@click.option("--skip-existing/--overwrite", "skip_existing", default=True, show_default=True,
+              help="Leave an object that already exists at the destination alone, or replace it.")
+@click.option("--dry-run", is_flag=True, help="List what would be copied; copy nothing.")
+@click.option("--key", "keys", multiple=True,
+              help="Copy only this object (relative to the source prefix). Repeatable.")
+@click.option("--keys-from", type=click.File("r"), default=None,
+              help="File of objects to copy, one per line: relative keys, full keys or public URLs "
+                   "(cut down to the part after the source prefix). '-' reads stdin.")
+@click.option("--api-url", default=None, help="Override OPERATIONS_API_URL (e.g. http://localhost:7010).")
+@click.option("--json", "as_json", is_flag=True, help="Emit operations.do's answer as JSON.")
+@click.pass_context
+def copy_objects(ctx, source, destination, region, acl, skip_existing, dry_run, keys, keys_from,
+                 api_url, as_json):
+    """Copy every object under SOURCE to DESTINATION, server side.
+
+    SOURCE and DESTINATION are BUCKET or BUCKET/PREFIX. Each object keeps its key relative to the
+    source prefix:
+
+      operationsdo do spaces copy media/videos/ archive/2026/videos/ --acl public-read
+
+    copies media/videos/en/a.webm to archive/2026/videos/en/a.webm. operations.do does the work
+    with S3 CopyObject inside the region, so no bytes pass through this machine, and it holds the
+    DigitalOcean credential — this needs only OPERATIONS_API_KEY: account-level, or scoped to the
+    clients that own both buckets (read on the source's, write on the destination's). Nothing is
+    deleted from the source. --key / --keys-from narrow the copy to the listed objects (e.g. the
+    current render of each video, not the superseded ones beside it).
+    """
+    src_bucket, src_prefix = _bucket_and_prefix(source)
+    dst_bucket, dst_prefix = _bucket_and_prefix(destination)
+    wanted = _relative_keys(list(keys) + (keys_from.read().splitlines() if keys_from else []),
+                            src_prefix)
+    api = _copy_api(ctx, api_url)
+    verb = "planning" if dry_run else "copying"
+    _say(f"→ {verb} {src_bucket}/{src_prefix} → {dst_bucket}/{dst_prefix} ({region}, {acl}, "
+         f"{'skip existing' if skip_existing else 'overwrite'}) on operations.do …")
+    args = dict(source_prefix=src_prefix, destination_prefix=dst_prefix, region=region, acl=acl,
+                overwrite=not skip_existing, dry_run=dry_run)
+    if wanted is not None:
+        args["keys"] = wanted
+        _say(f"   only {len(wanted)} listed object(s)")
+    spaces_api = api.sdk.do.spaces
+    if hasattr(spaces_api, "copy"):
+        data = spaces_api.copy(src_bucket, dst_bucket, **args)
+    else:  # an SDK older than 0.7.0: the same request through its transport
+        data = api.post("/do/spaces/copy", {"source_bucket": src_bucket,
+                                            "destination_bucket": dst_bucket, **args})
+
+    if as_json:
+        click.echo(json.dumps(data, indent=2))
+    else:
+        rows = ([("would copy" if dry_run else "copied", r) for r in data.get("copied") or []]
+                + [("skipped", r) for r in data.get("skipped") or []]
+                + [("FAILED", r) for r in data.get("failed") or []])
+        if rows:
+            click.echo(f"{'RESULT':10s}  {'SIZE':>10s}  KEY")
+            for result, row in rows:
+                line = f"{result:10s}  {_human(row.get('size') or 0):>10s}  {row.get('key')}"
+                if row.get("error"):
+                    line += f"  ({row['error']})"
+                click.echo(line)
+        else:
+            click.echo(f"No objects under {src_bucket}/{src_prefix}.")
+    for key in data.get("missing") or []:
+        _say(click.style(f"!  not under the source prefix: {key}", fg="yellow"))
+    _say(f"{'would copy' if dry_run else 'copied'} {len(data.get('copied') or [])}, "
+         f"skipped {len(data.get('skipped') or [])}, failed {len(data.get('failed') or [])} "
+         f"({_human(data.get('bytes') or 0)})")
+    if data.get("failed"):
+        ctx.exit(1)

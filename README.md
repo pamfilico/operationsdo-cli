@@ -1270,6 +1270,22 @@ on success — so an interrupted download never leaves something that looks like
 operationsdo do spaces get backups db-backups/.../2026-09-05T16-50-36.sql.gz --out /tmp/restore.sql.gz
 ```
 
+#### `operationsdo do spaces copy SRC[/PREFIX] DST[/PREFIX] [--region fra1] [--acl private|public-read] [--dry-run] [--skip-existing|--overwrite] [--key K]… [--keys-from FILE] [--json]`
+
+Copy every object under a prefix into another bucket (or prefix), keeping each key relative to the
+source prefix. operations.do does it with S3 CopyObject inside the region, so no bytes pass through
+your machine, and it holds the DigitalOcean credential — this needs only `OPERATIONS_API_KEY`
+(account-level, or scoped to the clients that own both buckets). `OPERATIONS_API_URL` /
+`OPERATIONS_API_KEY` in the environment beat the rc; `--api-url` beats both. Existing objects are
+skipped unless `--overwrite`; nothing is deleted from the source; a cross-region copy is refused.
+`--key` (repeatable) or `--keys-from FILE` (relative keys, full keys or public URLs, one per line)
+copies only the listed objects; one not under the source prefix is reported, not ignored.
+
+```bash
+operationsdo do spaces copy media/videos/ archive/2026/videos/ --acl public-read --dry-run
+operationsdo do spaces copy media/videos/ archive/2026/videos/ --acl public-read
+```
+
 #### `operationsdo do spaces keys` / `key-create` / `key-delete` / `key-rotate`
 
 `keys` shows every Spaces key and what it may reach (`bucket:permission`, or `*ALL*` for a
