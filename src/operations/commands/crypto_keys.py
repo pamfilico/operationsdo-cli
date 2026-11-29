@@ -244,12 +244,33 @@ def install_master(ctx, key_spec, path, containers, owner_uid, yes, token,
             click.echo(f"→ container {containers[0]} runs as uid {uid}")
 
         ssh.run(f"install -d -m 0700 {directory}", stream=False)
-        ssh.run(
+        # Docker creates a missing bind-mount SOURCE as a DIRECTORY. A compose file that mounts the key
+        # before any key was installed therefore leaves an empty directory at the key path, and
+        # `cat > dir` then fails silently — the app sees a directory and every encrypted write 500s
+        # ("Is a directory: /run/secrets/master.key"), as seen on a production droplet (2026-11-29).
+        code, kind, _ = ssh.run(f"if [ -d {path} ]; then ls -A {path} | head -1 | grep -q . && echo full || echo empty; "
+                                f"elif [ -e {path} ]; then echo file; else echo none; fi", stream=False)
+        kind = (kind or "").strip()
+        if kind == "full":
+            raise click.ClickException(f"{path} is a non-empty DIRECTORY on the host — inspect it by hand; nothing was changed.")
+        if kind == "empty":
+            ssh.run(f"rmdir {path}", stream=False)
+            click.echo(f"→ {path} was an empty directory (Docker creates a missing bind-mount source as one) — replaced")
+            recreate_needed = True
+        else:
+            recreate_needed = False
+        code, _, err = ssh.run(
             f"cat > {path} <<'OPS_MASTER_EOF'\n{key_spec}\nOPS_MASTER_EOF\n"
-            f"chown {uid}:{uid} {path} && chmod 0400 {path}",
+            f"chown {uid}:{uid} {path} && chmod 0400 {path} && test -f {path}",
             stream=False,
         )
+        if code != 0:
+            raise click.ClickException(f"Could not write {path}: {(err or '').strip()[:300]}")
         click.echo(f"→ wrote {path} (0400, owned by uid {uid})")
+        if recreate_needed:
+            click.echo(click.style(
+                "! Running containers still mount the OLD directory. Recreate them (not just restart):\n"
+                "      operationsdo stack restart --registry   (or: docker compose up -d --force-recreate)", fg="yellow"))
 
         # Prove it: the file must be readable INSIDE the containers, not merely
         # on the host. A missing mount is the failure this catches, and it is

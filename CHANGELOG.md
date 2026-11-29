@@ -1,5 +1,14 @@
 # Changelog
 
+
+## 0.49.1 — 2026-11-29
+
+### Fixed
+- `crypto install-master`: when Docker had already created the key path as an (empty) directory — the compose mount
+  existed before any key — the write failed silently and the command said "wrote". It now replaces an empty
+  directory, refuses a non-empty one, checks the write, and tells you to recreate (not restart) the containers.
+  Seen on a production droplet, 2026-11-29: every encrypted write 500ed.
+
 ## 0.49.0 — 2026-11-29
 
 ### Added
