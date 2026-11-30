@@ -1739,7 +1739,7 @@ network → `compose up --build`.
 | `COMPOSE_FILE` | Space-separated compose files, relative to the repo root |
 | `APP_DOMAIN` | The local domain; `HOSTS` defaults to `APP_DOMAIN api.APP_DOMAIN` |
 | `HOSTS` | Explicit `/etc/hosts` names. Only `.local`/`.test`/`.localhost`/`.internal` are accepted — a real domain would shadow the live site |
-| `INHERIT` | Start from another section's values (`production`). Its `https://…{prod APP_DOMAIN}` URLs are rewritten to `http://…{APP_DOMAIN}{LOCAL_PORT_SUFFIX}`, `DROPLET_*` are dropped, and `AUTO_MIGRATE` is forced to `0` |
+| `INHERIT` | Start from another section's values (`production`). Its `https://…{prod APP_DOMAIN}` URLs are rewritten to `http://…{APP_DOMAIN}{LOCAL_PORT_SUFFIX}`, `DROPLET_*` are dropped, and `AUTO_MIGRATE` is forced to `0`. `<rc stem>:<section>` (`suite:production`) inherits from another rc in the same folder: apps on one suite droplet keep their run sections in their own rc (`operationsdo run --<app> --prod-local`) and production values in the suite rc only |
 | `CADDY_HTTP_PORT` / `CADDY_HTTP_FALLBACK_PORT` | Browser-facing port and its fallback (80 / 8081) |
 | `DEVMAIL_COMPOSE` | Path to the shared devmail compose when it is not beside the repo (`../devmail` or `../*/devmail`) |
 | `${VAR}` in a value | Expanded against the section's env plus `LOCAL_PORT_SUFFIX` |

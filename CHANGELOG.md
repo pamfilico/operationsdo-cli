@@ -1,6 +1,15 @@
 # Changelog
 
 
+## 0.50.0 — 2026-11-30
+
+### Added
+- `operationsdo run`: `INHERIT = <rc stem>:<section>` takes the inherited values from another rc in the same
+  folder (`INHERIT = suite:production`). Apps that share one droplet keep their own run sections in their own rc
+  — `operationsdo run --<app> --prod-local` — while production values stay in the suite rc only. The source must
+  be the real rc; an app rc that only exists as the tracked `.example` may carry such a section, since it holds no
+  values itself. `AUTO_MIGRATE` is still forced to 0 when the inherited section is `production`.
+
 ## 0.49.4 — 2026-11-30
 
 ### Fixed

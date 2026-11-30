@@ -186,3 +186,62 @@ def test_explicit_relative_rc_resolves_from_cwd(repo, monkeypatch):
     path, _ = choose_rc("devops/agros/operationsdo/core.operationsdorc", None, repo)
     plan = resolve(path, "development", is_example=False)
     assert plan.root == repo.resolve()
+
+
+APP_RC = """\
+[DEFAULT]
+DEPLOYMENT=none
+
+[app]
+slug = web
+
+[development]
+COMPOSE_FILE=devops/web/compose/dev.yml
+APP_DOMAIN=web.local
+SECRET_KEY=dev
+
+[prod-local]
+INHERIT=core:production
+COMPOSE_FILE=devops/web/compose/dev.yml
+APP_DOMAIN=prod.web.local
+"""
+
+
+def test_inherit_from_another_rc_in_the_same_folder(repo):
+    """An app on a suite's droplet: its run sections in its own rc, production values from the suite rc."""
+    app = repo / "devops/operationsdo/web.operationsdorc.example"
+    app.write_text(APP_RC)
+    plan = resolve(app, "prod-local", is_example=True)
+    assert plan.prod_data
+    assert plan.compose_files == ["devops/web/compose/dev.yml"]
+    assert plan.env["SQLALCHEMY_DATABASE_URI_CORE"] == "postgresql://u:p@db.example.com:25060/app"
+    assert plan.env["NEXTAUTH_URL"] == "http://prod.web.local"
+    assert plan.env["APP_DOMAIN"] == "prod.web.local"
+    assert plan.env["AUTO_MIGRATE"] == "0"
+    assert not any(k.startswith("DROPLET_") for k in plan.env)
+    assert "OPERATIONS_API_KEY" not in plan.env
+    assert any("core.operationsdorc" in n for n in plan.notes)
+
+
+def test_inherit_from_another_rc_needs_that_rc_to_be_real(repo):
+    app = repo / "devops/operationsdo/web.operationsdorc.example"
+    app.write_text(APP_RC.replace("core:production", "suite:production"))
+    with pytest.raises(click.UsageError, match="suite.operationsdorc"):
+        resolve(app, "prod-local", is_example=True)
+
+
+def test_inherit_with_own_stem_is_the_same_rc(repo):
+    text = rc(repo).read_text().replace("INHERIT=production", "INHERIT=core:production")
+    rc(repo).write_text(text)
+    plan = resolve(rc(repo), "staging-local", is_example=False)
+    assert plan.prod_data and plan.env["NEXTAUTH_URL"] == "http://staging.app.local"
+    assert not any("values from" in n for n in plan.notes)
+
+
+def test_app_flag_picks_the_app_rc_beside_the_suite_rc(repo):
+    (repo / "devops/operationsdo/web.operationsdorc.example").write_text(APP_RC)
+    _, real, examples = find_rcs(repo)
+    stems = {_stem(p) for p in real + examples}
+    assert split_names(["prod-local", "web"], stems) == ("web", "prod-local")
+    path, is_example = choose_rc(None, "web", repo)
+    assert path.name == "web.operationsdorc.example" and is_example

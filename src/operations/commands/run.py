@@ -21,7 +21,10 @@ Keys ``run`` reads from the section (never passed on as env — see LOCAL_ONLY_K
 ``COMPOSE_FILE``             space-separated compose files, relative to the repo root.
 ``INHERIT``                  a section whose values come first (``production``). Its https URLs on
                              the production ``APP_DOMAIN`` are rewritten to http on this section's
-                             ``APP_DOMAIN``, and ``AUTO_MIGRATE`` is forced to 0.
+                             ``APP_DOMAIN``, and ``AUTO_MIGRATE`` is forced to 0. ``<rc stem>:<section>``
+                             inherits from ANOTHER rc in the same folder (``suite:production``): an app
+                             that shares a suite's droplet keeps its run sections in its own rc and its
+                             production values in one place.
 ``HOSTS``                    names /etc/hosts needs; default ``APP_DOMAIN`` + ``api.APP_DOMAIN``.
 ``CADDY_HTTP_FALLBACK_PORT`` used when another stack holds ``CADDY_HTTP_PORT`` (default 80 → 8081).
 ``DEVMAIL_COMPOSE``          the shared tahidromos compose, when it is not in a sibling checkout.
@@ -243,18 +246,49 @@ class RunPlan:
     notes: list[str] = field(default_factory=list)
 
     @property
+    def inherit_section(self) -> str:
+        return split_inherit(self.inherit)[1]
+
+    @property
     def prod_data(self) -> bool:
-        return self.inherit == "production" or self.section == "production"
+        return self.inherit_section == "production" or self.section == "production"
+
+
+def split_inherit(inherit: str) -> tuple[str, str]:
+    """``production`` → ("", "production"); ``suite:production`` → ("suite", "production")."""
+    stem, _, section = inherit.rpartition(":")
+    return stem.strip(), section.strip()
+
+
+def inherit_source(rc: Path, section: str, inherit: str, *, is_example: bool) -> tuple[Path, str]:
+    """→ (the rc the inherited values come from, its section). Values with secrets only ever come from
+    a real (gitignored) rc: the same rc, or ``<stem>.operationsdorc`` beside it."""
+    stem, inherit_section = split_inherit(inherit)
+    if not inherit_section:
+        raise click.UsageError(f"[{section}] INHERIT = {inherit!r} names no section.")
+    if not stem:
+        if is_example:
+            raise click.UsageError(
+                f"[{section}] inherits [{inherit}], which needs the real rc — {rc.name} is the tracked "
+                f"template. Bootstrap it: cp {rc.name} {rc.name.removesuffix('.example')} and fill it in.")
+        return rc, inherit_section
+    source = rc.parent / f"{stem}.operationsdorc"
+    if not source.exists():
+        raise click.UsageError(
+            f"[{section}] inherits [{inherit_section}] from {source.name}, which is not here "
+            f"({rc.parent}). It is the real rc — the tracked .example has no values to inherit.")
+    if source.resolve() == rc.resolve():
+        return rc, inherit_section
+    return source, inherit_section
 
 
 def resolve(rc: Path, section: str, *, is_example: bool, port_suffix: str = "") -> RunPlan:
     raw = section_values(rc, section)
     own = own_values(rc, section)
     inherit = raw.get("INHERIT", "").strip()
-    if inherit and is_example:
-        raise click.UsageError(
-            f"[{section}] inherits [{inherit}], which needs the real rc — {rc.name} is the tracked "
-            f"template. Bootstrap it: cp {rc.name} {rc.name.removesuffix('.example')} and fill it in.")
+    source = source_section = ""
+    if inherit:
+        source, source_section = inherit_source(rc, section, inherit, is_example=is_example)
     compose_files = raw.get("COMPOSE_FILE", "").split()
     if not compose_files:
         raise click.UsageError(f"[{section}] has no COMPOSE_FILE — list the compose files it runs.")
@@ -264,7 +298,7 @@ def resolve(rc: Path, section: str, *, is_example: bool, port_suffix: str = "") 
     notes: list[str] = []
     local_domain = raw.get("APP_DOMAIN", "")
     if inherit:
-        base = section_values(rc, inherit)
+        base = section_values(source, source_section)
         prod_domain = base.get("APP_DOMAIN", "")
         for key, value in base.items():
             # DROPLET_* describe the host (DROPLET_SSH_KEY_B64 is its private key): never local env.
@@ -280,10 +314,12 @@ def resolve(rc: Path, section: str, *, is_example: bool, port_suffix: str = "") 
     env["LOCAL_PORT_SUFFIX"] = port_suffix
     env = expand(env, set(own) - LOCAL_ONLY_KEYS)
 
-    if inherit == "production" and env.get("AUTO_MIGRATE", "0") != "0":
+    if source_section == "production" and env.get("AUTO_MIGRATE", "0") != "0":
         notes.append("AUTO_MIGRATE forced to 0 — migrations against production are an operator action (make migrate-prod).")
-    if inherit == "production":
+    if source_section == "production":
         env["AUTO_MIGRATE"] = "0"
+    if source and source != rc:
+        notes.append(f"values from {source.name} [{source_section}]")
 
     hosts = raw.get("HOSTS", "").replace(",", " ").split()
     if not hosts and local_domain:
