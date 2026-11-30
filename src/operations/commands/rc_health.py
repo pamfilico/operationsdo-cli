@@ -4,7 +4,7 @@ For each ``.operationsdorc`` the repo holds (devops/operationsdo/, devops/<app>/
 root ``.operationsdorc``) it checks two things and prints only what is wrong (``-v`` prints all):
 
   local      the file itself — gitignored and not tracked, 600, an .example beside it with the same
-             sections and keys, [development] / [staging-local] (INHERIT = production: production data
+             sections and keys, [development] / [prod-local] (or the older [staging-local]; INHERIT = production: production data
              on the laptop) / [security], no __FILL_ME__ left, a client id and an API key, RC_VERSION,
              DROPLET_IP for a droplet deploy, [app] client/parent agreeing with the client id
   remote     operations.do, asked with THAT rc's own key — the client exists, its parent is the one
@@ -36,6 +36,10 @@ MARK = {FAIL: click.style("✗", fg="red"), WARN: click.style("⚠", fg="yellow"
         SKIP: click.style("–", dim=True)}
 CLIENT_KEYS = ("OPERATIONS_CLIENT_ID", "OPERATIONS_CLIENT")
 DEFAULT_API = "https://api.operations.do"
+
+
+#: The production-data-on-.local run section, preferred name first.
+PROD_LOCAL_SECTIONS = ("prod-local", "staging-local")
 
 
 def _parser(path: Path) -> configparser.ConfigParser:
@@ -127,13 +131,16 @@ def check_local(rc: Path, root: Path) -> tuple[list[tuple[str, str, str]], dict]
     else:
         add(OK, "[development]")
     if deploys:
-        if "staging-local" not in sections:
-            add(WARN, "[staging-local]", "no [staging-local]: no way to run this stack locally on production data "
-                                         "(INHERIT = production, ops-run-sections)")
-        elif _val(p, "INHERIT", "staging-local").lower() != "production":
-            add(WARN, "[staging-local] INHERIT", "[staging-local] does not set INHERIT = production")
+        # [prod-local] is the name in the per-app layout spec (codespec docs/deploy/app-layout.md);
+        # [staging-local] is the older name and still counts.
+        local_prod = next((s for s in PROD_LOCAL_SECTIONS if s in sections), None)
+        if local_prod is None:
+            add(WARN, "[prod-local]", "no [prod-local] (or [staging-local]): no way to run this stack locally on "
+                                      "production data (INHERIT = production, ops-run-sections)")
+        elif _val(p, "INHERIT", local_prod).lower() != "production":
+            add(WARN, f"[{local_prod}] INHERIT", f"[{local_prod}] does not set INHERIT = production")
         else:
-            add(OK, "[staging-local]")
+            add(OK, f"[{local_prod}]")
         if "security" not in sections:
             add(WARN, "[security]", "no [security]: `operationsdo harden` / `operationsdo verify security` have nothing to apply")
     fill = sorted({f"[{s}] {k}" if s != p.default_section else k

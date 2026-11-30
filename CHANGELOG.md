@@ -1,6 +1,18 @@
 # Changelog
 
 
+## 0.49.4 — 2026-11-30
+
+### Fixed
+- 0.49.3 again, publishable: its changelog entry named private projects, so the public snapshot refused it.
+
+## 0.49.3 — 2026-11-30
+
+### Fixed
+- `operationsdo health rc` accepts `[prod-local]`, the name the deploy-layout spec gives the
+  production-data-on-.local section (`[staging-local]` still counts). It warned "no [staging-local]" on
+  every rc already on the spec.
+
 ## 0.49.2 — 2026-11-29
 
 ### Changed
