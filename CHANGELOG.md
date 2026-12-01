@@ -1,6 +1,17 @@
 # Changelog
 
 
+## 0.53.0 — 2026-12-01
+
+### Added
+- `operationsdo smtp2go user set <key> <username> [--subaccount <id>] [--block|--unblock|--sandbox]
+  [--rate-limit N [--rate-period "1 day"] | --no-rate-limit]` — change one SMTP user; whatever is not given
+  stays as it is.
+- `operationsdo smtp2go user limit-all [--rate-limit 10] [--rate-period "1 day"] [--dry-run]` — cap every SMTP
+  user on every key (accounts and sub-accounts, each once). Saves every user's current status and cap to a JSON
+  snapshot first; `operationsdo smtp2go user limit-restore <snapshot>` puts the caps back.
+  Needs an operations.do with `PATCH /smtp2go/keys/<id>/smtp-users/<username>`.
+
 ## 0.52.1 — 2026-12-01
 
 ### Added

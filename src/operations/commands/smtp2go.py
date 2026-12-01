@@ -486,3 +486,123 @@ def user_create_cmd(api, as_json, key, username, subaccount_id, client_ref, pass
         click.echo(f"  capped at {data['rate_limit']['value']} emails per {data['rate_limit']['period']}")
     click.echo(f"  wrote {rc_path} from operations.do (mode 600, sha {_digest(fresh)})")
     click.echo("  next: publish the rc to GitLab and deploy (the running containers still have the old values)")
+
+
+def _cap(limit: dict | None) -> str:
+    return f"{limit['value']}/{limit['period']}" if limit else "no cap"
+
+
+def _patch_user(api, key_id: str, username: str, body: dict) -> dict:
+    return api.call("PATCH", f"/smtp2go/keys/{seg(key_id)}/smtp-users/{seg(username)}", body=body)
+
+
+@user_group.command("set")
+@click.argument("key")
+@click.argument("username")
+@click.option("--subaccount", "subaccount_id", default=None, help="Sub-account id, if the user lives in one.")
+@click.option("--block", "status", flag_value="blocked", help="Stop the user sending.")
+@click.option("--unblock", "status", flag_value="allowed", help="Let the user send again.")
+@click.option("--sandbox", "status", flag_value="sandbox", help="Accept but do not deliver.")
+@click.option("--rate-limit", type=int, default=None, help="Cap: at most this many emails per period (raise or lower).")
+@click.option("--rate-period", default=None, help='e.g. "1 day" (default: keep the current period, else 1 day).')
+@click.option("--no-rate-limit", is_flag=True, help="Remove the cap.")
+@common
+def user_set_cmd(api, as_json, key, username, subaccount_id, status, rate_limit, rate_period, no_rate_limit):
+    """Block / unblock / sandbox USERNAME, or set / raise / lower / remove its cap. Anything not given stays."""
+    row = _resolve(api, key)
+    body: dict = {"subaccount_id": subaccount_id} if subaccount_id else {}
+    if status:
+        body["status"] = status
+    if no_rate_limit and rate_limit is not None:
+        raise click.UsageError("--rate-limit and --no-rate-limit together make no sense.")
+    if no_rate_limit:
+        body["rate_limit"] = None
+    elif rate_limit is not None:
+        body["rate_limit"] = rate_limit
+    if rate_period:
+        body["rate_period"] = rate_period
+    if len(body) == (1 if subaccount_id else 0):
+        raise click.UsageError("Nothing to change: pass --block/--unblock/--sandbox and/or --rate-limit/--no-rate-limit.")
+    data = _patch_user(api, row["id"], username, body)
+    if as_json:
+        return _dump(data)
+    b, a = data["before"], data["after"]
+    click.echo(click.style(f"✓ {username}", fg="green") + f": {b['status']} → {a['status']} · "
+               f"{_cap(b['rate_limit'])} → {_cap(a['rate_limit'])}")
+
+
+def _every_user(api) -> list[dict]:
+    """Every SMTP user operations.do reaches, once: top-level keys only (a sub-account's own key
+    nests under its master, which already reaches that sub-account)."""
+    found = []
+    for key in api.get("/smtp2go/keys") or []:
+        if key.get("nested_under") or not key.get("is_active", True):
+            continue
+        detail = api.get(f"/smtp2go/keys/{seg(key['id'])}") or {}
+        for account in detail.get("accounts") or []:
+            sub = account.get("external_id") if account.get("kind") == "subaccount" else None
+            for u in account.get("smtp_users") or []:
+                found.append({"key_id": key["id"], "key": key["label"], "account": account.get("name"),
+                              "subaccount_id": sub, "username": u["username"], "status": u.get("status"),
+                              "rate_limit": u.get("rate_limit")})
+    return found
+
+
+@user_group.command("limit-all")
+@click.option("--rate-limit", type=int, default=10, show_default=True)
+@click.option("--rate-period", default="1 day", show_default=True)
+@click.option("--snapshot", "snapshot_path", type=click.Path(path_type=Path), default=None,
+              help="Where to save every user's current status and cap first (default: smtp2go-limits-<time>.json).")
+@click.option("--dry-run", is_flag=True, help="List what would change, change nothing.")
+@click.option("--yes", is_flag=True, help="Do not ask.")
+@common
+def user_limit_all_cmd(api, as_json, rate_limit, rate_period, snapshot_path, dry_run, yes):
+    """Cap EVERY SMTP user on every key (accounts and sub-accounts) at RATE-LIMIT per RATE-PERIOD.
+    Saves the current state first; `user limit-restore <snapshot>` puts the caps back."""
+    users = _every_user(api)
+    wanted = {"value": rate_limit, "period": rate_period}
+    todo = [u for u in users if u["rate_limit"] != wanted]
+    for u in users:
+        where = f"{u['key']}/{u['account'] or '-'}" + (f" (sub {u['subaccount_id']})" if u["subaccount_id"] else "")
+        mark = "→" if u in todo else "="
+        click.echo(f"  {mark} {u['username']:28s} {where:40s} {u['status'] or '-':8s} {_cap(u['rate_limit'])} {mark} {_cap(wanted)}")
+    if dry_run or not todo:
+        click.echo(f"{len(todo)} of {len(users)} user(s) would change." if dry_run else "Every user already has that cap.")
+        return
+    snapshot_path = snapshot_path or Path(f"smtp2go-limits-{time.strftime('%Y%m%d-%H%M%S')}.json")
+    snapshot_path.write_text(json.dumps(users, indent=2), encoding="utf-8")
+    click.echo(f"saved the current state of {len(users)} user(s) to {snapshot_path}")
+    if not yes:
+        click.confirm(f"Cap {len(todo)} SMTP user(s) at {_cap(wanted)}?", abort=True)
+    failed = []
+    for u in todo:
+        body = {"rate_limit": rate_limit, "rate_period": rate_period,
+                **({"subaccount_id": u["subaccount_id"]} if u["subaccount_id"] else {})}
+        try:
+            data = _patch_user(api, u["key_id"], u["username"], body)
+            click.echo(click.style("  ✓ ", fg="green") + f"{u['username']}: {_cap(data['after']['rate_limit'])}")
+        except click.ClickException as exc:
+            failed.append(u["username"])
+            click.echo(click.style("  ✗ ", fg="red") + f"{u['username']}: {exc.format_message()}")
+    if failed:
+        raise click.ClickException(f"{len(failed)} user(s) not changed: {', '.join(failed)}. Restore: "
+                                   f"operationsdo smtp2go user limit-restore {snapshot_path}")
+    click.echo(f"done. Undo: operationsdo smtp2go user limit-restore {snapshot_path}")
+
+
+@user_group.command("limit-restore")
+@click.argument("snapshot_path", type=click.Path(exists=True, path_type=Path))
+@click.option("--yes", is_flag=True)
+@common
+def user_limit_restore_cmd(api, as_json, snapshot_path, yes):
+    """Put every user's cap back as SNAPSHOT recorded it (status is not touched)."""
+    saved = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    if not yes:
+        click.confirm(f"Restore the cap of {len(saved)} SMTP user(s) from {snapshot_path}?", abort=True)
+    for u in saved:
+        body = ({"rate_limit": u["rate_limit"]["value"], "rate_period": u["rate_limit"]["period"]}
+                if u.get("rate_limit") else {"rate_limit": None})
+        if u.get("subaccount_id"):
+            body["subaccount_id"] = u["subaccount_id"]
+        data = _patch_user(api, u["key_id"], u["username"], body)
+        click.echo(f"  {u['username']}: {_cap(data['after']['rate_limit'])}")
