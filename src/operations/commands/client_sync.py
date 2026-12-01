@@ -28,6 +28,8 @@ import json
 from pathlib import Path
 
 import click
+
+from operations.commands.client_scope import run_scope
 import requests
 
 DEFAULT_API = "https://api.operations.do/api/v1"
@@ -149,9 +151,53 @@ def _request(method: str, url: str, headers: dict, payload: dict | None = None):
     return body.get("data")
 
 
-@click.group("client")
+class ClientGroup(click.Group):
+    """`client <command>` as before; `client <client> …` when the first word is not a command."""
+
+    def resolve_command(self, ctx, args):
+        if args and not args[0].startswith("-") and args[0] not in self.commands:
+            return "scope", self.commands["scope"], list(args)
+        return super().resolve_command(ctx, args)
+
+    def format_usage(self, ctx, formatter):
+        formatter.write_usage(ctx.command_path, "[COMMAND | <client> [costs|subapps|unassigned|refresh] ...]")
+
+
+@click.group("client", cls=ClientGroup)
 def client_group():
-    """Sync an app's .operationsdorc with its operations.do client."""
+    """Sync an app's .operationsdorc with its operations.do client — and see one client's structure and cost.
+
+    \b
+    operationsdo client <client>                                sub-apps with their monthly cost
+    operationsdo client <client> costs [--refresh]              every resource with its cost
+    operationsdo client <client> subapps [<sub-app> [apps [<app> components]]]
+    operationsdo client <client> subapps <sub-app> assign app|database|droplet <name> [--cluster C]
+    operationsdo client <client> unassigned                     what no client owns (account-wide key)
+    operationsdo client <client> refresh                        re-read the DigitalOcean account
+    """
+
+
+@client_group.command("scope", hidden=True)
+@click.argument("client_ref")
+@click.argument("words", nargs=-1)
+@click.option("--token", default=None, help="operations.do API token.")
+@click.option("--api-url", "api_url", default=None, help="Override OPERATIONS_API_URL.")
+@click.option("--json", "as_json", is_flag=True)
+@click.option("--refresh", is_flag=True, help="Re-read the DigitalOcean account first (read-only there).")
+@click.option("--cluster", default=None, help="assign database: the cluster it lives on.")
+@click.option("--engine", default=None, help="assign database: pg (default) | mysql | redis | valkey.")
+@click.pass_context
+def client_scope(ctx, client_ref, words, token, api_url, as_json, refresh, cluster, engine):
+    """One client: its sub-apps, their resources and monthly cost (see `operationsdo client --help`)."""
+    config = ctx.obj.get("config") or {}
+    base = _api_base(config, api_url)
+    _announce_target(base)
+    headers = _headers(config, token)
+
+    def api(method, path, payload=None):
+        return _request(method, f"{base}{path}", headers, payload)
+
+    run_scope(api, client_ref, words, as_json=as_json, refresh=refresh, cluster=cluster, engine=engine)
 
 
 @client_group.command("list")

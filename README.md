@@ -834,6 +834,22 @@ written into the rc.
 operationsdo gitlab init --gitlab-token <your GitLab personal access token>
 ```
 
+### One client: structure and monthly cost
+
+```bash
+operationsdo client mysuite                       # sub-apps with their monthly cost
+operationsdo client mysuite costs --refresh       # every resource with its cost (re-reads the account first)
+operationsdo client mysuite subapps shop          # App Platform apps + components, droplets, databases
+operationsdo client mysuite subapps shop apps shop-prod components
+operationsdo client mysuite subapps shop assign database olddb --cluster shared-pg   # ownership only
+operationsdo client mysuite unassigned            # what no client owns (account-wide key)
+```
+
+Which App Platform app a sub-app owns is registered in its rc — `[app] app_platform = shop-prod` (`none` for a
+droplet app) — or assigned by hand. Costs are invoice-matched where the latest invoice names the resource, list
+price otherwise; a database or Redis cluster shared by several sub-apps is split between them, so a suite's
+total counts every dollar once. Nothing changes at DigitalOcean.
+
 ### DNS commands
 
 DNS goes through operations.do with the rc's own key — **no DigitalOcean token, no `doctl`**.

@@ -1,6 +1,18 @@
 # Changelog
 
 
+## 0.51.0 — 2026-12-01
+
+### Added
+- `operationsdo client <client> …` — one client's structure and monthly cost, from operations.do:
+  `client <client>` (sub-apps with their cost), `costs [--refresh]` (every resource: App Platform apps and each
+  component, droplets, each database's share of its cluster — invoice-matched or list price, labelled),
+  `subapps [<sub-app> [apps [<app> components]]]`, `subapps <sub-app> assign app|database|droplet <name>`
+  (records ownership in operations.do only), `unassigned` (what no client owns; account-wide key) and `refresh`
+  (re-read the DigitalOcean account; read-only there). The existing `client list | tree | push | …` are unchanged:
+  the first word is a client only when it is not a command. A sub-app's App Platform app is registered in its rc
+  as `[app] app_platform = <name>` (or `none`). Needs an operations.do with `GET /clients/<id>/costs`.
+
 ## 0.50.0 — 2026-11-30
 
 ### Added
