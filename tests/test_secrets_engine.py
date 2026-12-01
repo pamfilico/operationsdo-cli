@@ -50,6 +50,8 @@ class World:
         self.http = 200
         self.log_hits = 0
         self.calls = []
+        self.recreated = []
+        self.deployed_with = []
 
     # operations.do
     def get(self, path, params=None, **kw):
@@ -99,6 +101,17 @@ class World:
             return 0, "", ""
         if cmd.startswith("docker ps"):
             return 0, "\n".join(self.containers), ""
+        if " printenv " in cmd and cmd.endswith(">/dev/null 2>&1"):
+            name, key = cmd.split()[2], cmd.split()[4]
+            return (0 if self.containers[name].get(key) else 1), "", ""
+        if cmd.startswith("docker inspect"):
+            name = cmd.split()[-1]
+            return 0, f"myapp|/opt/myapp|/opt/myapp/compose.yml|{name}\n", ""
+        if "--force-recreate" in cmd:
+            self.recreated.append(cmd)
+            for service in cmd.split("--force-recreate", 1)[1].split():
+                self.containers[service] = self._env_for(service)
+            return 0, "", ""
         if " printenv " in cmd:
             name, key = cmd.split()[2], cmd.split()[4]
             value = self.containers[name].get(key, "")
@@ -109,17 +122,25 @@ class World:
             return 0, f"{self.log_hits}\n", ""
         raise AssertionError(cmd)
 
+    def _env_for(self, service):
+        env = section_values(self.gitlab, "production")
+        return {"web": {"NEXTAUTH_SECRET": env["NEXTAUTH_SECRET"], "EMAIL_SERVER_PASSWORD": env["EMAIL_SERVER_PASSWORD"]},
+                "api": {"NEXTAUTH_SECRET": env["NEXTAUTH_SECRET"], "SMTP_PASSWORD": env["SMTP_PASSWORD"]},
+                "db": {}}[service]
+
+    def boot(self):
+        self.containers = {name: self._env_for(name) for name in ("web", "api", "db")}
+
     def deploy(self, ssh, config):
+        """Like a real rollout with unchanged images: the env file changes, the containers do not."""
         if self.fail_deploy:
             self.fail_deploy -= 1
             raise click.ClickException("rollout: health gate failed")
-        env = section_values(self.gitlab, "production")
-        self.containers = {"web": {"NEXTAUTH_SECRET": env["NEXTAUTH_SECRET"], "EMAIL_SERVER_PASSWORD": env["EMAIL_SERVER_PASSWORD"]},
-                           "api": {"NEXTAUTH_SECRET": env["NEXTAUTH_SECRET"], "SMTP_PASSWORD": env["SMTP_PASSWORD"]},
-                           "db": {}}
+        self.deployed_with.append(config.get("NEXTAUTH_SECRET"))
 
     def deps(self):
-        config = {"OPERATIONS_CLIENT_ID": CID, "DROPLET_IP": "192.0.2.10", "FRONTEND_URL": "https://app.example.com"}
+        config = {"OPERATIONS_CLIENT_ID": CID, "DROPLET_IP": "192.0.2.10", "FRONTEND_URL": "https://app.example.com",
+                  "NEXTAUTH_SECRET": "old-secret"}    # read at command start, before the value is staged
         return engine.Deps(config, self, self.upload, self.ssh, self.deploy, lambda url: self.http)
 
     def statuses(self):
@@ -133,7 +154,7 @@ def world(tmp_path, monkeypatch):
     rc.write_text(RC)
     w = World(rc)
     w.gitlab = RC
-    w.deploy(w, None)
+    w.boot()
     return w
 
 
@@ -206,3 +227,28 @@ def test_smtp2go_lost_answer_is_not_rolled_back_but_resumed(world):
     world.lose_rotate_answer = False
     engine.resume(world.rc_path, _section(world, "SMTP_PASSWORD"), world.deps())
     assert section_values(world.rc_path.read_text(), "production")["SMTP_PASSWORD"] == NEW_SMTP
+
+
+def test_a_rollout_that_leaves_containers_on_the_old_env_is_fixed_by_recreating_the_holders(world):
+    """2026-12-01: compose recreated nothing (same images), every container kept the old value."""
+    engine.rotate(world.rc_path, _section(world, "NEXTAUTH_SECRET"), "production", world.deps())
+    assert len(world.recreated) == 1 and world.recreated[0].endswith("--force-recreate api web")
+    assert "-p myapp -f /opt/myapp/compose.yml" in world.recreated[0] and "db" not in world.recreated[0]
+
+
+def test_resume_after_a_failed_verify_recreates_then_verifies(world, monkeypatch):
+    real = engine._recreate_holders
+    monkeypatch.setattr(engine, "_recreate_holders", lambda j, deps: None)    # the 0.54.0 behaviour
+    with pytest.raises(RotationError, match="expected"):
+        engine.rotate(world.rc_path, _section(world, "NEXTAUTH_SECRET"), "production", world.deps())
+    assert engine.load_journal(world.rc_path).status == "deployed"
+    monkeypatch.setattr(engine, "_recreate_holders", real)
+    engine.resume(world.rc_path, _section(world, "NEXTAUTH_SECRET"), world.deps())
+    assert world.statuses()[-1] == "verified" and world.recreated
+
+
+def test_the_deploy_ships_the_staged_value_not_the_config_read_at_start(world):
+    """2026-12-01: the env file on the droplet was written from the config read before staging."""
+    engine.rotate(world.rc_path, _section(world, "NEXTAUTH_SECRET"), "production", world.deps())
+    new = section_values(world.rc_path.read_text(), "production")["NEXTAUTH_SECRET"]
+    assert world.deployed_with == [new]

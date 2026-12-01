@@ -1,6 +1,16 @@
 # Changelog
 
 
+## 0.54.1 — 2026-12-01
+
+### Fixed
+- `secrets`: talks to operations.do with the rc's `OPERATIONS_API_KEY` (client-scoped). With an
+  `OPERATIONS_GITLAB_API_KEY` also in the rc it picked that one, which is not scoped to the client (403).
+- `secrets rotate`: the deploy wrote the droplet's env file from the config read BEFORE the value was staged
+  (old value shipped). It now deploys from the rc as it is, then force-recreates every compose service whose
+  container carries a rotated key — a rollout with unchanged images recreates nothing, so containers kept the
+  old value. `secrets resume` re-runs that deploy (idempotent) before verifying.
+
 ## 0.54.0 — 2026-12-01
 
 ### Added

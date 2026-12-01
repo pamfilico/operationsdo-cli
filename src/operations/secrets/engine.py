@@ -27,6 +27,7 @@ from pathlib import Path
 
 import click
 
+from operations.config import load_config
 from operations.secrets.sections import (
     GENERATORS,
     RotationError,
@@ -196,11 +197,46 @@ def _publish(rc_path: Path, j: Journal, deps: Deps) -> None:
     deps.gitlab_upload(rc_path, deps.config)
 
 
-def _deploy(j: Journal, deps: Deps) -> None:
+def _deploy(rc_path: Path, j: Journal, deps: Deps) -> None:
+    # The config was read before the value was staged: deploy from the rc AS IT IS NOW, or the env
+    # file written to the droplet carries the old value (2026-12-01).
+    deps.config = {**deps.config, **load_config(rc_path, j.target)}
     j.deployed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with deps.ssh_factory(deps.config) as ssh:
         deps.deploy(ssh, deps.config)
     _say("deployed (rollout: no teardown)")
+    _recreate_holders(j, deps)
+
+
+def _recreate_holders(j: Journal, deps: Deps) -> None:
+    """Recreate every compose service whose container carries a rotated key. A rollout recreates
+    only what changed IMAGE; compose does not count a changed env file, so a rotated value would
+    sit in the file while every container kept the old one (2026-12-01). Compose's own labels on
+    each container say which project, files and service to recreate. Idempotent."""
+    with deps.ssh_factory(deps.config) as ssh:
+        _, names, _ = ssh.run("docker ps --format '{{.Names}}'", stream=False)
+        groups: dict[tuple[str, str, str], set[str]] = {}
+        for name in (n.strip() for n in names.splitlines() if n.strip()):
+            if not any(ssh.run(f"docker exec {name} printenv {k} >/dev/null 2>&1", stream=False)[0] == 0
+                       for k in j.keys):
+                continue
+            _, labels, _ = ssh.run(
+                "docker inspect -f '{{index .Config.Labels \"com.docker.compose.project\"}}|"
+                "{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}|"
+                "{{index .Config.Labels \"com.docker.compose.project.config_files\"}}|"
+                f"{{{{index .Config.Labels \"com.docker.compose.service\"}}}}' {name}", stream=False)
+            parts = labels.strip().split("|")
+            if len(parts) != 4 or not all(parts):
+                raise RotationError(f"{name} carries {', '.join(j.keys)} but is not a compose service")
+            project, workdir, files, service = parts
+            groups.setdefault((project, workdir, files), set()).add(service)
+        for (project, workdir, files), services in groups.items():
+            flags = " ".join(f"-f {f}" for f in files.split(","))
+            code, _, err = ssh.run(f"cd {workdir} && docker compose -p {project} {flags} up -d --no-deps "
+                                   f"--force-recreate {' '.join(sorted(services))}", stream=False)
+            if code != 0:
+                raise RotationError(f"recreating {', '.join(sorted(services))} failed: {err.strip()[-200:]}")
+            _say(f"recreated {', '.join(sorted(services))} so they read the new value")
 
 
 def _verify(rc_path: Path, section: Section, j: Journal, deps: Deps, settle_s: int) -> None:
@@ -293,10 +329,11 @@ def resume(rc_path: Path, section: Section, deps: Deps, *, settle_s: int = 60) -
         values = section_values(rc_path.read_text(encoding="utf-8"), j.target)
         if {fingerprint(values[k]) for k in j.keys} != {j.fp_new}:
             raise RotationError("the rc no longer holds the staged value; restore it before resuming")
-    return _continue(rc_path, section, j, deps, enable=False, settle_s=settle_s)
+    return _continue(rc_path, section, j, deps, enable=False, settle_s=settle_s, resuming=True)
 
 
-def _continue(rc_path: Path, section: Section, j: Journal, deps: Deps, *, enable: bool, settle_s: int) -> Journal:
+def _continue(rc_path: Path, section: Section, j: Journal, deps: Deps, *, enable: bool, settle_s: int,
+              resuming: bool = False) -> Journal:
     try:
         if section.method == "standard":
             if not _reached(j, "staged"):
@@ -313,8 +350,11 @@ def _continue(rc_path: Path, section: Section, j: Journal, deps: Deps, *, enable
             _publish(rc_path, j, deps)
             j.status = "published"; _save(rc_path, j); _ledger(deps, j, "published")
         if not _reached(j, "deployed"):
-            _deploy(j, deps)
+            _deploy(rc_path, j, deps)
             j.status = "deployed"; _save(rc_path, j); _ledger(deps, j, "deployed")
+        elif resuming:
+            _deploy(rc_path, j, deps)       # a resumed run cannot know what the last deploy shipped; it is idempotent
+            _save(rc_path, j)
         _verify(rc_path, section, j, deps, settle_s)
         j.status = "verified"
         _ledger(deps, j, "verified")

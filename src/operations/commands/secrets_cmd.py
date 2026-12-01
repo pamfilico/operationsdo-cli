@@ -63,7 +63,11 @@ def _context(ctx) -> tuple[Path, str, dict]:
 
 
 def _deps(config: dict) -> engine.Deps:
-    return engine.Deps(config, api_for(config), upload_rc_and_verify, _ssh, _deploy_like_ci, _http_status)
+    # The client's own key: the ledger, the stored rc and DNS are client-scoped. api_for() alone would
+    # prefer OPERATIONS_GITLAB_API_KEY when the rc has both, and that key is not scoped to the client.
+    token = (config.get("OPERATIONS_API_KEY") or "").strip() or None
+    return engine.Deps(config, api_for(config, token=token), upload_rc_and_verify, _ssh, _deploy_like_ci,
+                       _http_status)
 
 
 def _fail(exc: Exception):
