@@ -1,6 +1,14 @@
 # Changelog
 
 
+## 0.54.2 — 2026-12-01
+
+### Fixed
+- `secrets rotate` on a suite rc (one rc, per-app `_<APP>` suffixes): `[rotation:smtp2go]` pairs
+  `EMAIL_SERVER_PASSWORD_<APP>` with `EMAIL_SERVER_USER_<APP>`, and the containers that hold the secret are found by
+  the value's fingerprint (hashed on the droplet), since a suite container sees plain `EMAIL_SERVER_PASSWORD`.
+  Verify now also fails while any container still holds the OLD value.
+
 ## 0.54.1 — 2026-12-01
 
 ### Fixed

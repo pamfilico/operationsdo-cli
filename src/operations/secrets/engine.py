@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import time
 from dataclasses import asdict, dataclass, field
@@ -121,12 +122,14 @@ def _smtp2go_target(deps: Deps, username: str) -> tuple[str, str | None]:
 
 
 def _user_keys(keys: list[str]) -> list[str]:
-    """``X_PASSWORD`` → ``X_USER``: where each password's username lives."""
+    """``X_PASSWORD`` → ``X_USER``: where each password's username lives. A suite rc suffixes the app
+    (``EMAIL_SERVER_PASSWORD_MYAPP`` → ``EMAIL_SERVER_USER_MYAPP``)."""
     out = []
     for key in keys:
-        if not key.endswith("_PASSWORD"):
-            raise RotationError(f"[rotation:smtp2go] keys must be *_PASSWORD keys (got {key})")
-        out.append(key[: -len("_PASSWORD")] + "_USER")
+        m = re.fullmatch(r"(.+)_PASSWORD(_[A-Z0-9]+)?", key)
+        if not m:
+            raise RotationError(f"[rotation:smtp2go] keys must be *_PASSWORD or *_PASSWORD_<APP> keys (got {key})")
+        out.append(f"{m.group(1)}_USER{m.group(2) or ''}")
     return out
 
 
@@ -208,17 +211,39 @@ def _deploy(rc_path: Path, j: Journal, deps: Deps) -> None:
     _recreate_holders(j, deps)
 
 
+def _env_fps(ssh, name: str) -> dict[str, str]:
+    """Every env var of container NAME → its value's 10-char sha256 fingerprint, hashed ON the droplet
+    (no value crosses SSH)."""
+    _, out, _ = ssh.run(
+        f"docker exec {name} env 2>/dev/null | while IFS= read -r l; do "
+        "printf '%s %s\\n' \"${l%%=*}\" \"$(printf %s \"${l#*=}\" | sha256sum | cut -c1-10)\"; done",
+        stream=False)
+    fps = {}
+    for line in out.splitlines():
+        var, _, digest = line.strip().partition(" ")
+        if var and digest:
+            fps[var] = digest
+    return fps
+
+
+def _holds(fps: dict[str, str], j: Journal, wanted: set[str]) -> list[str]:
+    """The vars in one container that carry the rotated secret: named like a rotated key, or (a suite
+    rc maps ``X_MYAPP`` to plain ``X`` in the container) holding a wanted fingerprint."""
+    empty = fingerprint("")
+    return [v for v, d in fps.items() if d != empty and (v in j.keys or d in wanted)]
+
+
 def _recreate_holders(j: Journal, deps: Deps) -> None:
     """Recreate every compose service whose container carries a rotated key. A rollout recreates
     only what changed IMAGE; compose does not count a changed env file, so a rotated value would
     sit in the file while every container kept the old one (2026-12-01). Compose's own labels on
     each container say which project, files and service to recreate. Idempotent."""
+    wanted = {f for f in (j.fp_old, j.fp_new) if f}
     with deps.ssh_factory(deps.config) as ssh:
         _, names, _ = ssh.run("docker ps --format '{{.Names}}'", stream=False)
         groups: dict[tuple[str, str, str], set[str]] = {}
         for name in (n.strip() for n in names.splitlines() if n.strip()):
-            if not any(ssh.run(f"docker exec {name} printenv {k} >/dev/null 2>&1", stream=False)[0] == 0
-                       for k in j.keys):
+            if not _holds(_env_fps(ssh, name), j, wanted):
                 continue
             _, labels, _ = ssh.run(
                 "docker inspect -f '{{index .Config.Labels \"com.docker.compose.project\"}}|"
@@ -240,21 +265,21 @@ def _recreate_holders(j: Journal, deps: Deps) -> None:
 
 
 def _verify(rc_path: Path, section: Section, j: Journal, deps: Deps, settle_s: int) -> None:
+    """Every container var that carries the secret holds the NEW fingerprint, and none anywhere still
+    holds the old one (a suite container sees plain ``X`` for the rc's ``X_<APP>``)."""
     carried = 0
     with deps.ssh_factory(deps.config) as ssh:
         _, names, _ = ssh.run("docker ps --format '{{.Names}}'", stream=False)
         containers = [n.strip() for n in names.splitlines() if n.strip()]
         holders = []
         for name in containers:
-            for key in j.keys:
-                code, out, _ = ssh.run(f"docker exec {name} printenv {key} 2>/dev/null | tr -d '\\n' | sha256sum",
-                                       stream=False)
-                digest = out.split()[0][:10] if out.strip() else ""
-                if code == 0 and digest and digest != fingerprint(""):
-                    carried += 1
-                    holders.append(name)
-                    if digest != j.fp_new:
-                        raise RotationError(f"{name} {key} has fp {digest}, expected {j.fp_new}")
+            fps = _env_fps(ssh, name)
+            for var in _holds(fps, j, {f for f in (j.fp_old, j.fp_new) if f}):
+                if fps[var] != j.fp_new:
+                    raise RotationError(f"{name} {var} has fp {fps[var]}, expected {j.fp_new}"
+                                        + (" (still the OLD value)" if fps[var] == j.fp_old else ""))
+                carried += 1
+                holders.append(name)
         if not carried:
             raise RotationError(f"no running container carries {', '.join(j.keys)}")
         _say(f"{carried} container value(s) hold fp {j.fp_new}: {', '.join(sorted(set(holders)))}")

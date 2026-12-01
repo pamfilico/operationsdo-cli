@@ -104,6 +104,9 @@ class World:
         if " printenv " in cmd and cmd.endswith(">/dev/null 2>&1"):
             name, key = cmd.split()[2], cmd.split()[4]
             return (0 if self.containers[name].get(key) else 1), "", ""
+        if cmd.startswith("docker exec") and " env 2>/dev/null | while" in cmd:
+            name = cmd.split()[2]
+            return 0, "".join(f"{k} {fp(v)}\n" for k, v in self.containers[name].items()), ""
         if cmd.startswith("docker inspect"):
             name = cmd.split()[-1]
             return 0, f"myapp|/opt/myapp|/opt/myapp/compose.yml|{name}\n", ""
@@ -252,3 +255,57 @@ def test_the_deploy_ships_the_staged_value_not_the_config_read_at_start(world):
     engine.rotate(world.rc_path, _section(world, "NEXTAUTH_SECRET"), "production", world.deps())
     new = section_values(world.rc_path.read_text(), "production")["NEXTAUTH_SECRET"]
     assert world.deployed_with == [new]
+
+
+# ── suite rcs: the rc holds X_<APP>, the container sees plain X ──────────────────────────────────
+
+def test_user_keys_pair_a_suite_suffixed_password_with_its_suffixed_user():
+    assert engine._user_keys(["SMTP_PASSWORD", "EMAIL_SERVER_PASSWORD_MYAPP"]) == ["SMTP_USER", "EMAIL_SERVER_USER_MYAPP"]
+    with pytest.raises(RotationError, match="_PASSWORD"):
+        engine._user_keys(["SMTP_SECRET"])
+
+
+class _SuiteSSH:
+    """One droplet: `web` reads the suite key under its plain name; `other` is another app."""
+
+    def __init__(self, web_value, other_value="unrelated"):
+        self.containers = {"web": {"EMAIL_SERVER_PASSWORD": web_value, "PATH": "/usr/bin"},
+                           "other": {"EMAIL_SERVER_PASSWORD": other_value}}
+
+    @contextmanager
+    def factory(self, config):
+        yield self
+
+    def run(self, cmd, stream=False):
+        if cmd.startswith("docker ps"):
+            return 0, "\n".join(self.containers), ""
+        if " env 2>/dev/null | while" in cmd:
+            env = self.containers[cmd.split()[2]]
+            return 0, "".join(f"{k} {fp(v)}\n" for k, v in env.items()), ""
+        if "smtplib" in cmd:
+            return 0, "login ok\n", ""
+        raise AssertionError(cmd)
+
+
+def _suite_journal():
+    return engine.Journal(rotation_id="r", section="rotation:smtp2go", method="smtp2go",
+                          keys=["EMAIL_SERVER_PASSWORD_MYAPP"], target="production", reason="", status="deployed",
+                          fp_old=fp("old-pass"), fp_new=fp("new-pass"))
+
+
+def _suite_section():
+    from operations.secrets.sections import Section
+    return Section(name="rotation:smtp2go", method="smtp2go", generator=None, keys=["EMAIL_SERVER_PASSWORD_MYAPP"], checks=[])
+
+
+def test_verify_finds_a_suite_container_by_fingerprint_and_ignores_other_apps(tmp_path):
+    ssh = _SuiteSSH("new-pass")
+    deps = engine.Deps({}, None, None, ssh.factory, None, lambda url: 200)
+    engine._verify(tmp_path / "rc", _suite_section(), _suite_journal(), deps, settle_s=0)
+
+
+def test_verify_fails_while_any_container_still_holds_the_old_value(tmp_path):
+    ssh = _SuiteSSH("old-pass")
+    deps = engine.Deps({}, None, None, ssh.factory, None, lambda url: 200)
+    with pytest.raises(RotationError, match="still the OLD value"):
+        engine._verify(tmp_path / "rc", _suite_section(), _suite_journal(), deps, settle_s=0)
