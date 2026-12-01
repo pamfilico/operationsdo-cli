@@ -1,0 +1,364 @@
+"""The rotation engine: preflight → (generate + stage | apply + pull) → publish → deploy → verify → record.
+
+One run rotates one ``[rotation:…]`` section of one rc. Its progress is kept in two places that never
+hold a value: the operations.do ledger (``/clients/<client>/rotations``, also the per-client lock) and
+a local journal ``<rc>.rotation.json`` (mode 600). ``resume`` continues a run from its journal with the
+value already staged in the rc (standard) or already stored in operations.do (platform) — a resumed
+run never generates a second value.
+
+    standard  [rotation:base64url32]   generate here → write the keys in [target] → push the stored rc
+    smtp2go   [rotation:smtp2go]       operations.do generates it, sets it at SMTP2GO and writes it into
+                                       the stored rc (point of no return) → pull that rc here
+
+Then both publish the rc to its GitLab File variable (read back and compared), deploy like CI does
+(``deploy --registry --rollout``: no teardown, so a self-hosted operations.do stays up), and verify:
+every running container that carries a key holds the new fingerprint, plus the section's checks.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import time
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+import click
+
+from operations.secrets.sections import (
+    GENERATORS,
+    RotationError,
+    Section,
+    fingerprint,
+    section_values,
+    set_in_section,
+)
+
+ORDER = ("started", "applied", "staged", "published", "deployed", "verified")
+
+
+@dataclass
+class Journal:
+    rotation_id: str
+    section: str
+    method: str
+    keys: list[str]
+    target: str
+    reason: str
+    status: str
+    fp_old: str
+    fp_new: str | None = None
+    backup: str | None = None
+    deployed_at: str | None = None
+    extra: dict = field(default_factory=dict)
+
+
+def journal_path(rc_path: Path) -> Path:
+    return rc_path.with_name(rc_path.name + ".rotation.json")
+
+
+def _save(rc_path: Path, j: Journal) -> None:
+    path = journal_path(rc_path)
+    path.write_text(json.dumps(asdict(j), indent=2), encoding="utf-8")
+    os.chmod(path, 0o600)
+
+
+def load_journal(rc_path: Path) -> Journal | None:
+    path = journal_path(rc_path)
+    return Journal(**json.loads(path.read_text(encoding="utf-8"))) if path.exists() else None
+
+
+def _reached(j: Journal, status: str) -> bool:
+    return ORDER.index(j.status) >= ORDER.index(status)
+
+
+class Deps:
+    """Everything outside this process, so the engine can be tested against fakes."""
+
+    def __init__(self, config: dict, api, gitlab_upload, ssh_factory, deploy, http_get=None):
+        self.config = config
+        self.api = api                      # operations.do (ops_api.Api)
+        self.gitlab_upload = gitlab_upload  # (rc_path, config) -> None, raises on mismatch
+        self.ssh_factory = ssh_factory      # (config) -> context manager with .run(cmd, stream=False)
+        self.deploy = deploy                # (ssh, config) -> None
+        self.http_get = http_get            # (url) -> status code
+
+    @property
+    def client_id(self) -> str:
+        ref = (self.config.get("OPERATIONS_CLIENT_ID") or self.config.get("OPERATIONS_CLIENT") or "").strip()
+        if not ref:
+            raise RotationError("The rc does not name its client (OPERATIONS_CLIENT_ID).")
+        return ref
+
+
+# ── steps ─────────────────────────────────────────────────────────────────────────────────────────
+
+def _say(msg: str, ok: bool = True) -> None:
+    click.echo(click.style("  ✓ " if ok else "  ✗ ", fg="green" if ok else "red") + msg)
+
+
+def _stored_rc(deps: Deps) -> str:
+    return (deps.api.post(f"/user/clients/{deps.client_id}/rc", {}) or {})["rc_text"]
+
+
+def _ledger(deps: Deps, j: Journal, status: str, **fields) -> None:
+    deps.api.call("PATCH", f"/clients/{deps.client_id}/rotations/{j.rotation_id}", body={"status": status, **fields})
+
+
+def _smtp2go_target(deps: Deps, username: str) -> tuple[str, str | None]:
+    """(stored SMTP2GO key id, sub-account id or None) of the account that holds ``username``."""
+    for key in deps.api.get("/smtp2go/keys") or []:
+        if key.get("nested_under") or not key.get("is_active", True):
+            continue
+        detail = deps.api.get(f"/smtp2go/keys/{key['id']}") or {}
+        for account in detail.get("accounts") or []:
+            if any(u.get("username") == username for u in account.get("smtp_users") or []):
+                return key["id"], (account.get("external_id") if account.get("kind") == "subaccount" else None)
+    raise RotationError(f"No SMTP2GO key held by operations.do reaches SMTP user {username!r}.")
+
+
+def _user_keys(keys: list[str]) -> list[str]:
+    """``X_PASSWORD`` → ``X_USER``: where each password's username lives."""
+    out = []
+    for key in keys:
+        if not key.endswith("_PASSWORD"):
+            raise RotationError(f"[rotation:smtp2go] keys must be *_PASSWORD keys (got {key})")
+        out.append(key[: -len("_PASSWORD")] + "_USER")
+    return out
+
+
+def preflight(rc_path: Path, section: Section, target: str, deps: Deps) -> dict:
+    """Changes nothing. → facts the later steps need."""
+    text = rc_path.read_text(encoding="utf-8")
+    values = section_values(text, target)
+    current = {values[k] for k in section.keys}
+    if len(current) != 1:
+        raise RotationError(f"{', '.join(section.keys)} do not hold one value today in [{target}]; fix the rc first.")
+    if _stored_rc(deps) != text:
+        raise RotationError(f"{rc_path.name} differs from the rc operations.do stores for this client. "
+                            "Push or pull it first (`operationsdo client status`).")
+    _say(f"{rc_path.name} == the stored rc; {', '.join(section.keys)} hold one value (fp {fingerprint(current.pop())})")
+    facts: dict = {}
+    if section.method == "smtp2go":
+        users = {values.get(k) for k in _user_keys(section.keys)}
+        if len(users) != 1 or None in users or "" in users:
+            raise RotationError(f"{', '.join(_user_keys(section.keys))} must all name one SMTP user.")
+        username = users.pop()
+        key_id, subaccount_id = _smtp2go_target(deps, username)
+        facts.update(username=username, key_id=key_id, subaccount_id=subaccount_id)
+        _say(f"SMTP user {username} found" + (f" (sub-account {subaccount_id})" if subaccount_id else ""))
+    with deps.ssh_factory(deps.config) as ssh:
+        code, _, _ = ssh.run("true", stream=False)
+        if code != 0:
+            raise RotationError("the droplet does not answer over SSH")
+    _say(f"droplet {deps.config.get('DROPLET_IP')} reachable")
+    return facts
+
+
+def _stage_standard(rc_path: Path, section: Section, j: Journal) -> None:
+    value = GENERATORS[section.generator]()
+    text = rc_path.read_text(encoding="utf-8")
+    new = set_in_section(text, j.target, {k: value for k in section.keys})
+    rc_path.write_text(new, encoding="utf-8")
+    os.chmod(rc_path, 0o600)
+    j.fp_new = fingerprint(value)
+    _say(f"staged a new {section.generator} value in [{j.target}] {', '.join(section.keys)} (fp {j.fp_new})")
+
+
+def _apply_smtp2go(rc_path: Path, section: Section, j: Journal, deps: Deps, enable: bool) -> None:
+    facts = j.extra
+    data = deps.api.post(f"/smtp2go/keys/{facts['key_id']}/smtp-users/{facts['username']}/rotate-password", {
+        "subaccount_id": facts.get("subaccount_id"), "client": deps.client_id,
+        "password_keys": section.keys, "target": j.target, "enable": enable})
+    j.fp_new = data["fingerprint"]
+    _say(f"SMTP2GO: new password for {facts['username']} (fp {j.fp_new}), written into the stored rc — "
+         "the old one no longer works")
+
+
+def _pull(rc_path: Path, j: Journal, deps: Deps) -> None:
+    text = _stored_rc(deps)
+    values = section_values(text, j.target)
+    got = {fingerprint(values[k]) for k in j.keys}
+    if got != {j.fp_new}:
+        raise RotationError(f"the stored rc does not hold the new value (fp {sorted(got)} ≠ {j.fp_new})")
+    rc_path.write_text(text, encoding="utf-8")
+    os.chmod(rc_path, 0o600)
+    _say(f"pulled the stored rc into {rc_path.name} (mode 600)")
+
+
+def _publish(rc_path: Path, j: Journal, deps: Deps) -> None:
+    text = rc_path.read_text(encoding="utf-8")
+    if j.method == "standard":
+        deps.api.post(f"/user/clients/{deps.client_id}/sync", {"rc_text": text, "target": j.target})
+        _say("pushed the rc to operations.do (stored copy)")
+    deps.gitlab_upload(rc_path, deps.config)
+
+
+def _deploy(j: Journal, deps: Deps) -> None:
+    j.deployed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with deps.ssh_factory(deps.config) as ssh:
+        deps.deploy(ssh, deps.config)
+    _say("deployed (rollout: no teardown)")
+
+
+def _verify(rc_path: Path, section: Section, j: Journal, deps: Deps, settle_s: int) -> None:
+    carried = 0
+    with deps.ssh_factory(deps.config) as ssh:
+        _, names, _ = ssh.run("docker ps --format '{{.Names}}'", stream=False)
+        containers = [n.strip() for n in names.splitlines() if n.strip()]
+        holders = []
+        for name in containers:
+            for key in j.keys:
+                code, out, _ = ssh.run(f"docker exec {name} printenv {key} 2>/dev/null | tr -d '\\n' | sha256sum",
+                                       stream=False)
+                digest = out.split()[0][:10] if out.strip() else ""
+                if code == 0 and digest and digest != fingerprint(""):
+                    carried += 1
+                    holders.append(name)
+                    if digest != j.fp_new:
+                        raise RotationError(f"{name} {key} has fp {digest}, expected {j.fp_new}")
+        if not carried:
+            raise RotationError(f"no running container carries {', '.join(j.keys)}")
+        _say(f"{carried} container value(s) hold fp {j.fp_new}: {', '.join(sorted(set(holders)))}")
+
+        if section.method == "smtp2go":
+            holder = sorted(set(holders))[0]
+            code, out, err = ssh.run(
+                f"docker exec {holder} python -c \"import os,smtplib; s=smtplib.SMTP(os.environ.get('SMTP_HOST') or "
+                f"os.environ['EMAIL_SERVER_HOST'], int(os.environ.get('SMTP_PORT') or os.environ['EMAIL_SERVER_PORT']), "
+                f"timeout=20); s.starttls(); s.login(os.environ.get('SMTP_USER') or os.environ['EMAIL_SERVER_USER'], "
+                f"os.environ.get('SMTP_PASSWORD') or os.environ['EMAIL_SERVER_PASSWORD']); s.quit(); print('login ok')\"",
+                stream=False)
+            if code != 0 or "login ok" not in out:
+                raise RotationError(f"SMTP login with the new password failed in {holder}: {(err or out).strip()[-200:]}")
+            _say(f"SMTP AUTH login with the new password works (from {holder})")
+
+        nolog = [c[len("nolog:"):] for c in section.checks if c.startswith("nolog:")]
+        if nolog:
+            time.sleep(settle_s)
+            for pattern in nolog:
+                for name in sorted(set(holders)):
+                    _, out, _ = ssh.run(f"docker logs --since {j.deployed_at} {name} 2>&1 | grep -c '{pattern}' || true",
+                                        stream=False)
+                    count = int((out.strip().splitlines() or ["0"])[-1] or 0)
+                    if count:
+                        raise RotationError(f"{name} logged {pattern!r} {count}× since the deploy")
+            _say(f"no {', '.join(repr(p) for p in nolog)} in the logs since the deploy")
+
+    for check in section.checks:
+        if not check.startswith("http:"):
+            continue
+        spec = check[len("http:"):]
+        url, _, want = spec.rpartition("=")
+        if not url.startswith("http"):
+            base = (deps.config.get("FRONTEND_URL") or deps.config.get("NEXTAUTH_URL") or "").rstrip("/")
+            url = base + url
+        got = deps.http_get(url)
+        if str(got) != want:
+            raise RotationError(f"{url} answered {got}, expected {want}")
+        _say(f"{url} → {got}")
+
+
+# ── the run ───────────────────────────────────────────────────────────────────────────────────────
+
+def rotate(rc_path: Path, section: Section, target: str, deps: Deps, *, reason: str = "manual",
+           enable: bool = False, settle_s: int = 60, force: bool = False) -> Journal:
+    if load_journal(rc_path):
+        raise RotationError(f"{journal_path(rc_path).name} exists: a rotation is in progress. "
+                            "`operationsdo secrets resume` (or remove the journal if that run is truly dead).")
+    old = section_values(rc_path.read_text(encoding="utf-8"), target)[section.keys[0]]
+    click.echo(f"[{section.name}] {', '.join(section.keys)}  ({section.method})")
+    facts = preflight(rc_path, section, target, deps)
+    started = deps.api.post(f"/clients/{deps.client_id}/rotations", {
+        "section": section.name, "method": section.method, "keys": section.keys, "reason": reason,
+        "fp_old": fingerprint(old), "force": force})
+    j = Journal(rotation_id=started["id"], section=section.name, method=section.method, keys=section.keys,
+                target=target, reason=reason, status="started", fp_old=fingerprint(old), extra=facts)
+    backup = rc_path.with_name(f"{rc_path.name}.bak.{int(time.time())}")
+    shutil.copyfile(rc_path, backup)
+    os.chmod(backup, 0o600)
+    j.backup = str(backup)
+    _save(rc_path, j)
+    return _continue(rc_path, section, j, deps, enable=enable, settle_s=settle_s)
+
+
+def resume(rc_path: Path, section: Section, deps: Deps, *, settle_s: int = 60) -> Journal:
+    j = load_journal(rc_path)
+    if j is None:
+        raise RotationError("No rotation journal: nothing to resume.")
+    click.echo(f"resuming [{j.section}] from '{j.status}' (rotation {j.rotation_id})")
+    if j.method == "standard" and _reached(j, "staged"):
+        values = section_values(rc_path.read_text(encoding="utf-8"), j.target)
+        if {fingerprint(values[k]) for k in j.keys} != {j.fp_new}:
+            raise RotationError("the rc no longer holds the staged value; restore it before resuming")
+    return _continue(rc_path, section, j, deps, enable=False, settle_s=settle_s)
+
+
+def _continue(rc_path: Path, section: Section, j: Journal, deps: Deps, *, enable: bool, settle_s: int) -> Journal:
+    try:
+        if section.method == "standard":
+            if not _reached(j, "staged"):
+                _stage_standard(rc_path, section, j)
+                j.status = "staged"; _save(rc_path, j); _ledger(deps, j, "staged", fp_new=j.fp_new)
+        else:
+            if not _reached(j, "applied"):
+                _apply_smtp2go(rc_path, section, j, deps, enable)
+                j.status = "applied"; _save(rc_path, j); _ledger(deps, j, "applied", fp_new=j.fp_new)
+            if not _reached(j, "staged"):
+                _pull(rc_path, j, deps)
+                j.status = "staged"; _save(rc_path, j); _ledger(deps, j, "staged")
+        if not _reached(j, "published"):
+            _publish(rc_path, j, deps)
+            j.status = "published"; _save(rc_path, j); _ledger(deps, j, "published")
+        if not _reached(j, "deployed"):
+            _deploy(j, deps)
+            j.status = "deployed"; _save(rc_path, j); _ledger(deps, j, "deployed")
+        _verify(rc_path, section, j, deps, settle_s)
+        j.status = "verified"
+        _ledger(deps, j, "verified")
+    except (RotationError, click.ClickException) as exc:
+        message = exc.format_message() if isinstance(exc, click.ClickException) else str(exc)
+        _say(message, ok=False)
+        try:
+            _ledger(deps, j, j.status, error=message[:500])
+        except Exception:  # the ledger is a record; the journal is what resumes
+            pass
+        if j.status == "started" and j.method != "standard":
+            # The platform call may have succeeded although we saw an error (a lost answer): then
+            # the old password is already dead and the new one is only in the stored rc. Never roll
+            # back on a guess — look.
+            try:
+                stored = section_values(_stored_rc(deps), j.target)
+                local = section_values(rc_path.read_text(encoding="utf-8"), j.target)
+                moved = {fingerprint(stored[k]) for k in j.keys if stored.get(k) != local.get(k)}
+            except Exception:
+                moved = {"unknown"}
+            if moved:
+                if moved != {"unknown"} and len(moved) == 1:
+                    j.fp_new, j.status = moved.pop(), "applied"
+                    _save(rc_path, j)
+                raise RotationError(f"{message}\nthe stored rc changed (or could not be read): the provider may "
+                                    "already have the new value. `operationsdo secrets resume`.") from None
+        if j.status == "started" and j.backup and Path(j.backup).exists():
+            shutil.copyfile(j.backup, rc_path)
+            journal_path(rc_path).unlink(missing_ok=True)
+            Path(j.backup).unlink(missing_ok=True)
+            _ledger_safe(deps, j, "failed", message)
+            raise RotationError(f"{message}\nnothing was changed (the rc is restored).") from None
+        raise RotationError(f"{message}\nstopped after '{j.status}'. Fix the cause, then `operationsdo secrets "
+                            "resume` (it continues with the same value).") from None
+    journal_path(rc_path).unlink(missing_ok=True)
+    if j.backup:
+        Path(j.backup).unlink(missing_ok=True)   # it holds the old (now dead) value
+    click.echo(click.style(f"✓ rotated {', '.join(j.keys)}: fp {j.fp_old} → {j.fp_new} (rotation {j.rotation_id})",
+                           fg="green"))
+    return j
+
+
+def _ledger_safe(deps: Deps, j: Journal, status: str, message: str) -> None:
+    try:
+        _ledger(deps, j, status, error=message[:500])
+    except Exception:
+        pass

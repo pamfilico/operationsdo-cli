@@ -38,8 +38,9 @@ def _project_api_id(repo_url: str) -> str:
 
 
 def _var_name(path: Path) -> str:
-    """``suite.operationsdorc`` -> ``SUITE_OPERATIONSDORC`` (non-alphanumerics -> ``_``)."""
-    return re.sub(r"[^A-Za-z0-9]", "_", path.name).upper()
+    """``suite.operationsdorc`` -> ``SUITE_OPERATIONSDORC`` (non-alphanumerics -> ``_``); a bare
+    ``.operationsdorc`` -> ``OPERATIONSDORC`` (what CI reads), never ``_OPERATIONSDORC``."""
+    return re.sub(r"[^A-Za-z0-9]", "_", path.name.lstrip(".")).upper()
 
 
 def _upsert_file_var(token, project_id, key, value, protected=True, dry_run=False):

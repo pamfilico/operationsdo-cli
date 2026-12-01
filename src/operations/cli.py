@@ -138,6 +138,8 @@ cli.add_command(rc_group)
 cli.add_command(health_group)
 cli.add_command(queue_group)
 cli.add_command(appspec_group)
+from operations.commands.secrets_cmd import secrets_group  # noqa: E402
+cli.add_command(secrets_group)
 
 
 @cli.command("harden")

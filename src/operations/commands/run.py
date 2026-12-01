@@ -100,7 +100,8 @@ def _clean(value: str) -> str:
 
 
 def runnable_sections(path: Path) -> list[str]:
-    return [s for s in _parser(path).sections() if s not in NON_RUN_SECTIONS and not s.startswith("storybook")]
+    return [s for s in _parser(path).sections() if s not in NON_RUN_SECTIONS and not s.startswith("storybook")
+            and not s.startswith("rotation")]
 
 
 def section_values(path: Path, name: str) -> dict[str, str]:

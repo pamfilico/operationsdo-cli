@@ -150,7 +150,9 @@ def run(ctx, key: str, value: str | None, generate: int, also: tuple[str, ...],
     with SSHConnection(host=fresh["DROPLET_IP"], user=fresh["DROPLET_USER"],
                        password=fresh.get("DROPLET_PASSWORD", ""), pkey=load_private_key(fresh),
                        verbose=ctx.obj["verbose"]) as ssh:
-        _deploy.run(ssh, fresh, registry_mode=True, pull_images=True)
+        # Like CI: --rollout (no teardown). A teardown first would stop an operations.do that this
+        # very deploy then asks for a GitLab deploy token (2026-12-01 outage).
+        _deploy.run(ssh, fresh, registry_mode=True, pull_images=True, rollout_mode=True, tag="latest")
     click.echo("  ✓ deployed with the new value")
 
     if do_verify:

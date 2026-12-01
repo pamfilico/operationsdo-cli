@@ -1,6 +1,28 @@
 # Changelog
 
 
+## 0.54.0 — 2026-12-01
+
+### Added
+- `operationsdo secrets list | rotate <KEY> | resume | history [KEY]` — rotate the secrets an rc declares in
+  `[rotation:<generator>]` (standard: `[rotation:base64url32]`, the CLI generates 32 random bytes, base64url) or
+  `[rotation:<platform>]` (`[rotation:smtp2go]`: operations.do generates the password, sets it at SMTP2GO and
+  writes it into the client's stored rc) sections, each listing `keys = …` (and optional `check = http:<path>=<code>,
+  nolog:<pattern>`). A run: preflight (local rc == the stored copy, the keys hold one value, droplet reachable) →
+  stage or the platform call + pull → push the stored rc and the GitLab File variable (read back) → deploy like CI
+  (`--registry --rollout`, no teardown) → verify (every container holding a key has the new fingerprint, plus the
+  checks; smtp2go also logs in over SMTP) → recorded in the operations.do ledger, which is also the per-client
+  lock. A stopped run keeps `<rc>.rotation.json` (mode 600, fingerprints only) and `secrets resume` continues with
+  the same value. Values are never printed. Needs an operations.do with `/clients/<id>/rotations` and
+  `…/smtp-users/<username>/rotate-password`.
+
+### Fixed
+- `upsert-var` / `rotate-env`: a bare `.operationsdorc` uploads to `OPERATIONSDORC` (what CI reads), not
+  `_OPERATIONSDORC`.
+- `rotate-env` deploys like CI (`--rollout`, no teardown). The teardown stopped a self-hosted operations.do that the
+  same deploy then asked for a GitLab deploy token.
+- `run` no longer offers `[rotation:…]` sections as run targets.
+
 ## 0.53.0 — 2026-12-01
 
 ### Added
