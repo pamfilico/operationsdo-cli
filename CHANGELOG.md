@@ -1,6 +1,13 @@
 # Changelog
 
 
+## 0.52.1 — 2026-12-01
+
+### Added
+- `operationsdo smtp2go user create … --rate-limit N [--rate-period "1 day"]`: SMTP2GO's per-user cap (at most N
+  emails per period). The only way to cap a day: a sub-account's own limit is per billing cycle, 2000 at the least.
+  Needs an operations.do whose `POST /smtp2go/keys/<id>/smtp-users` accepts `rate_limit` / `rate_period`.
+
 ## 0.52.0 — 2026-12-01
 
 ### Added

@@ -57,7 +57,9 @@ class FakeApi:
             self.stored_rc = RC.replace("old-secret", NEW_PASSWORD).replace("SMTP_USER=old", f"SMTP_USER={body['username']}")
             return {"username": body["username"], "subaccount_id": body["subaccount_id"], "client": "myapp",
                     "target": body["target"], "password_keys": body["password_keys"], "user_keys": body["user_keys"],
-                    "fingerprint": "0123456789", "length": 43}
+                    "fingerprint": "0123456789", "length": 43,
+                    "rate_limit": ({"value": body["rate_limit"], "period": body["rate_period"]}
+                                   if body.get("rate_limit") else None)}
         raise AssertionError(path)
 
 
@@ -153,3 +155,13 @@ def test_user_create_refuses_when_the_local_rc_differs_from_the_stored_one(fake,
     assert not any(c[1] == "/smtp2go/keys/k1/smtp-users" for c in fake.calls)
     assert "local-edit" not in result.output and "old-secret" not in result.output
     assert "SMTP_PASSWORD=<redacted>" in result.output
+
+
+def test_user_create_with_a_daily_cap(fake, tmp_path):
+    (tmp_path / ".operationsdorc").write_text(RC)
+    result = run("user", "create", "agency.example", "myapp-prod", "--client", "myapp",
+                 "--password-keys", "SMTP_PASSWORD", "--rate-limit", "10")
+    assert result.exit_code == 0, result.output
+    sent = next(c[2] for c in fake.calls if c[1] == "/smtp2go/keys/k1/smtp-users")
+    assert (sent["rate_limit"], sent["rate_period"]) == (10, "1 day")
+    assert "capped at 10 emails per 1 day" in result.output

@@ -451,9 +451,12 @@ def user_group():
               help="Local rc: must equal the stored copy before, receives the new one after.")
 @click.option("--force", is_flag=True, help="Proceed although the local rc differs from the stored copy.")
 @click.option("--description", default=None)
+@click.option("--rate-limit", type=int, default=None,
+              help="At most this many emails per --rate-period (SMTP2GO's per-user cap).")
+@click.option("--rate-period", default="1 day", show_default=True, help='e.g. "1 day", "12 hours", "1 week".')
 @common
 def user_create_cmd(api, as_json, key, username, subaccount_id, client_ref, password_keys, user_keys, target,
-                    rc_path, force, description):
+                    rc_path, force, description, rate_limit, rate_period):
     """Create SMTP user USERNAME. operations.do generates its password and writes it (and the username)
     into the client's stored rc; this then pulls that rc into the local file. Tracking off, bounces dropped."""
     row = _resolve(api, key)
@@ -468,7 +471,8 @@ def user_create_cmd(api, as_json, key, username, subaccount_id, client_ref, pass
     data = api.post(f"/smtp2go/keys/{seg(row['id'])}/smtp-users", {
         "username": username, "subaccount_id": subaccount_id, "client": client["slug"],
         "password_keys": _keys_option(password_keys), "user_keys": _keys_option(user_keys),
-        "target": target, "description": description})
+        "target": target, "description": description,
+        **({"rate_limit": rate_limit, "rate_period": rate_period} if rate_limit else {})})
     fresh = _stored_rc(api, client["id"])
     rc_path.write_text(fresh, encoding="utf-8")
     rc_path.chmod(0o600)
@@ -478,5 +482,7 @@ def user_create_cmd(api, as_json, key, username, subaccount_id, client_ref, pass
                + (f" in sub-account {data['subaccount_id']}" if data.get("subaccount_id") else ""))
     click.echo(f"  password: {data['length']} chars, fp {data['fingerprint']} → [{data['target']}] "
                f"{', '.join(data['password_keys'])}" + (f"; username → {', '.join(data['user_keys'])}" if data['user_keys'] else ""))
+    if data.get("rate_limit"):
+        click.echo(f"  capped at {data['rate_limit']['value']} emails per {data['rate_limit']['period']}")
     click.echo(f"  wrote {rc_path} from operations.do (mode 600, sha {_digest(fresh)})")
     click.echo("  next: publish the rc to GitLab and deploy (the running containers still have the old values)")
