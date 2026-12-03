@@ -1,6 +1,23 @@
 # Changelog
 
 
+## 0.55.0 — 2026-12-03
+
+### Added
+- `operationsdo run --<group>[:<part>...]` runs only some services of the stack:
+  `--web:backend --scraper:backend:worker`. A group is `RUN_GROUP_<NAME>` in the section (`service` or
+  `part=service` entries), else the services named `<group>-*`. Nothing else is torn down; `--down`
+  removes only the selection; services behind a compose profile can be selected.
+
+### Fixed
+- `operationsdo run --dev -- <compose args>` failed with "compose arguments go after `--`": click drops
+  the first bare `--`, so the documented pass-through never worked. Arguments after `--` now reach
+  `compose up`, and `-d` after it is compose's, not run's `--detach`.
+
+### Docs
+- CONTRIBUTING: the branch → master → tag → GitHub snapshot release flow, and the public snapshot's
+  name/IP scan.
+
 ## 0.54.2 — 2026-12-01
 
 ### Fixed

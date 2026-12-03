@@ -390,10 +390,11 @@ wheels = [
 
 [[package]]
 name = "operationsdo-cli"
-version = "0.38.4"
+version = "0.55.0"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
+    { name = "operationsdo-sdk-python" },
     { name = "paramiko" },
     { name = "requests" },
 ]
@@ -406,12 +407,21 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = ">=8.1" },
+    { name = "operationsdo-sdk-python", git = "https://github.com/pamfilico/operationsdo-sdk-python.git?rev=v0.8.0" },
     { name = "paramiko", specifier = ">=3.0" },
     { name = "requests", specifier = ">=2.28" },
 ]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.1.1" }]
+
+[[package]]
+name = "operationsdo-sdk-python"
+version = "0.8.0"
+source = { git = "https://github.com/pamfilico/operationsdo-sdk-python.git?rev=v0.8.0#43eb1a0e7ba19081d8419a17f38e09b5763536eb" }
+dependencies = [
+    { name = "requests" },
+]
 
 [[package]]
 name = "packaging"

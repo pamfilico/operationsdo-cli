@@ -11,6 +11,15 @@ to run the app on this machine:
     operationsdo run --dev --down           # tear it down
     operationsdo run --dev --print-env      # what compose would see (secrets masked)
     operationsdo run --dev -- --no-deps core-backend   # after `--`: straight to `compose up`
+    operationsdo run --staging-local --core:backend --scraper:backend:worker   # only those services
+
+Selecting services: ``--<group>`` runs every service of a group, ``--<group>:<part>[:<part>...]`` only
+those parts (several selections may be given). A group is a ``RUN_GROUP_<NAME>`` key in the section
+(space-separated services, each ``service`` or ``part=service``); without one, the services named
+``<group>`` or ``<group>-*`` form it. A part is matched, in order, as: an alias (``part=``), a service
+name, ``<group>-<part>``, the one service ending ``-<part>``. Their ``depends_on`` come up too
+(compose does that). With a selection nothing else is torn down: ``--down`` stops and removes only
+the selection, a rebuild rebuilds only it. Services behind a compose profile can be selected.
 
 Flag → section: ``--dev`` = ``[development]``, ``--prod`` = ``[production]``, ``--stagging`` =
 ``--staging``; any other ``--<name>`` is ``[<name>]``. With several rcs under devops/operationsdo/,
@@ -28,6 +37,7 @@ Keys ``run`` reads from the section (never passed on as env — see LOCAL_ONLY_K
 ``HOSTS``                    names /etc/hosts needs; default ``APP_DOMAIN`` + ``api.APP_DOMAIN``.
 ``CADDY_HTTP_FALLBACK_PORT`` used when another stack holds ``CADDY_HTTP_PORT`` (default 80 → 8081).
 ``DEVMAIL_COMPOSE``          the shared tahidromos compose, when it is not in a sibling checkout.
+``RUN_GROUP_<NAME>``         the services ``--<name>`` / ``--<name>:<part>`` select (see above).
 
 Everything else in the section (plus ``[DEFAULT]``, minus the orchestration keys) is exported into
 the ``docker compose`` process, where the compose files' ``${VAR:-default}`` interpolation reads it.
@@ -78,6 +88,9 @@ LOCAL_SUFFIXES = (".local", ".test", ".localhost", ".internal")
 #: A dev compose that joins an external network named ``*_dev_mail`` (or ``DEVMAIL_NETWORK``) uses the
 #: shared devmail server, and `run` makes sure it is up before the stack starts.
 DEVMAIL_SUFFIX = "_dev_mail"
+
+#: ``RUN_GROUP_CORE = backend frontend worker=backend-worker`` — what ``--core[:part]`` selects.
+RUN_GROUP_PREFIX = "RUN_GROUP_"
 
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _SECRET_KEY = re.compile(r"SECRET|PASSWORD|PASSWD|TOKEN|API_KEY|_KEY$|_B64$|URI|DSN|URL$", re.I)
@@ -303,17 +316,19 @@ def resolve(rc: Path, section: str, *, is_example: bool, port_suffix: str = "") 
         prod_domain = base.get("APP_DOMAIN", "")
         for key, value in base.items():
             # DROPLET_* describe the host (DROPLET_SSH_KEY_B64 is its private key): never local env.
-            if key in LOCAL_ONLY_KEYS or key in own or key.startswith("DROPLET_"):
+            if key in LOCAL_ONLY_KEYS or key in own or key.startswith(("DROPLET_", RUN_GROUP_PREFIX)):
                 continue
             new = rewrite_domain(value, prod_domain, local_domain, port_suffix)
             if new != value:
                 rewritten.append(key)
             env[key] = new
     for key, value in raw.items():
+        if key.startswith(RUN_GROUP_PREFIX):
+            continue
         if key not in LOCAL_ONLY_KEYS and (key in own or key not in env):
             env[key] = value
     env["LOCAL_PORT_SUFFIX"] = port_suffix
-    env = expand(env, set(own) - LOCAL_ONLY_KEYS)
+    env = expand(env, {k for k in own if not k.startswith(RUN_GROUP_PREFIX)} - LOCAL_ONLY_KEYS)
 
     if source_section == "production" and env.get("AUTO_MIGRATE", "0") != "0":
         notes.append("AUTO_MIGRATE forced to 0 — migrations against production are an operator action (make migrate-prod).")
@@ -328,7 +343,8 @@ def resolve(rc: Path, section: str, *, is_example: bool, port_suffix: str = "") 
     return RunPlan(rc=rc, section=section, is_example=is_example, root=repo_root(rc),
                    compose_files=compose_files, env=env, hosts=hosts, inherit=inherit,
                    control={k: raw[k] for k in ("DEVMAIL_COMPOSE", "BUILT_FRONTENDS", "BUILT_FRONTEND_NODE_OPTIONS",
-                                                 "RUN_BUILD_CACHE_MAX") if raw.get(k)},
+                                                 "RUN_BUILD_CACHE_MAX") if raw.get(k)}
+                   | {k: v for k, v in raw.items() if k.startswith(RUN_GROUP_PREFIX) and v.strip()},
                    rewritten=sorted(rewritten), notes=notes)
 
 
@@ -424,9 +440,12 @@ class Compose:
             raise click.ClickException(f"docker compose {args[0]} exited {code}")
         return code
 
-    def config(self) -> dict:
-        proc = subprocess.run(self.argv("config", "--format", "json"), cwd=self.plan.root, env=self.env,
-                              capture_output=True, text=True)
+    def config(self, all_profiles: bool = False) -> dict:
+        """The merged compose config. ``all_profiles``: every service, also those behind a profile."""
+        argv = self.argv("config", "--format", "json")
+        if all_profiles:
+            argv[2:2] = ["--profile", "*"]
+        proc = subprocess.run(argv, cwd=self.plan.root, env=self.env, capture_output=True, text=True)
         if proc.returncode != 0:
             raise click.ClickException(f"docker compose config failed:\n{proc.stderr.strip()}")
         return json.loads(proc.stdout)
@@ -544,11 +563,76 @@ def split_names(names: list[str], rc_stems: set[str]) -> tuple[str | None, str |
     return app, section
 
 
+def split_selection(names: list[str], rc_stems: set[str], sections: list[str]) -> tuple[str | None, str | None, list[str]]:
+    """→ (rc stem, section, selections). ``a:b`` is always a selection; a bare name is an rc stem, then a
+    runnable section (aliases applied), else a group selection."""
+    app = next((n for n in names if ":" not in n and n in rc_stems), None)
+    rest = [n for n in names if n != app]
+    found = [n for n in rest if ":" not in n and SECTION_ALIASES.get(n, n) in sections]
+    selections = [n for n in rest if n not in found]
+    if len(found) > 1:
+        raise click.UsageError(f"One section per run, got: {', '.join('--' + n for n in found)}.")
+    return app, (SECTION_ALIASES.get(found[0], found[0]) if found else None), selections
+
+
+def run_groups(control: dict[str, str], services: list[str], wanted: set[str]) -> dict[str, list[tuple[str, str]]]:
+    """group → [(part, service)]. From ``RUN_GROUP_<NAME>``; a group without one is the services named
+    ``<group>`` or ``<group>-*``."""
+    groups: dict[str, list[tuple[str, str]]] = {}
+    for key, value in control.items():
+        if not key.startswith(RUN_GROUP_PREFIX):
+            continue
+        name = key[len(RUN_GROUP_PREFIX):].lower().replace("_", "-")
+        members = []
+        for token in value.replace(",", " ").split():
+            part, _, service = token.partition("=")
+            members.append((part, service) if service else (token, token))
+        groups[name] = members
+    for name in wanted - set(groups):
+        groups[name] = [(s, s) for s in services if s == name or s.startswith(name + "-")]
+    return groups
+
+
+def select_services(selections: list[str], groups: dict[str, list[tuple[str, str]]], services: list[str]) -> list[str]:
+    """``core``, ``core:backend``, ``scraper:backend:worker`` → compose service names, in order, unique."""
+    chosen: list[str] = []
+    for sel in selections:
+        name, *parts = sel.split(":")
+        members = groups.get(name) or []
+        if not members:
+            raise click.UsageError(
+                f"--{sel}: no group {name!r} — add RUN_GROUP_{name.upper().replace('-', '_')} = <services> to the "
+                f"section, or name a section. Groups: {', '.join(sorted(g for g, m in groups.items() if m)) or 'none'}.")
+        unknown = [s for _, s in members if s not in services]
+        if unknown:
+            raise click.UsageError(f"RUN_GROUP_{name.upper().replace('-', '_')} names services the compose files "
+                                   f"do not define: {', '.join(unknown)}.")
+        if not [p for p in parts if p]:
+            picked = [s for _, s in members]
+        else:
+            picked = []
+            for part in parts:
+                svc = [s for _, s in members]
+                hit = ([s for p, s in members if p == part and p != s] or [s for s in svc if s == part]
+                       or [s for s in svc if s == f"{name}-{part}"] or [s for s in svc if s.endswith(f"-{part}")])
+                if len(hit) != 1:
+                    what = "matches several: " + ", ".join(hit) if hit else "matches nothing"
+                    parts_list = ", ".join(p if p == s else f"{p} (= {s})" for p, s in members)
+                    raise click.UsageError(f"--{sel}: {part!r} {what}. {name}: {parts_list}.")
+                picked.append(hit[0])
+        chosen += [s for s in picked if s not in chosen]
+    return chosen
+
+
 class _RunCommand(click.Command):
     """``--built-frontend`` takes its service list ONLY as ``--built-frontend=a,b``: a bare
     ``--built-frontend`` followed by another flag (``--built-frontend -d``) must stay a bare flag."""
 
     def parse_args(self, ctx, args):
+        # Click drops the first bare `--` (end of options) — keep what follows for `compose up` here.
+        if "--" in args:
+            i = args.index("--")
+            args, ctx.meta["run_passthrough"] = list(args[:i]), list(args[i + 1:])
         out = []
         for arg in args:
             if arg.startswith("--built-frontend="):
@@ -583,15 +667,21 @@ def run_cmd(ctx, logs, detach, skip_rebuild, down, print_env, no_hosts, built_fl
     values reach compose through the environment (nothing on disk), APP_DOMAIN's names are added to
     /etc/hosts (macOS asks for your password in a dialog). INHERIT = production pulls the production
     values in and rewrites their URLs to the section's .local domain. Default section: development.
+
+    Only some services: --<group> or --<group>:<part>[:<part>...] (RUN_GROUP_<NAME> in the section, else
+    the services named <group>-*), e.g. --web:backend --scraper:backend:worker. Nothing else is torn
+    down. Compose arguments go after `--`.
     """
     obj = ctx.find_object(dict) or {}
     dry_run = obj.get("dry_run", False)
     built = (built_only or "*") if (built_flag or built_only) else None
     names, passthrough = parse_flags(list(args))
+    passthrough = [*ctx.meta.get("run_passthrough", []), *passthrough]
     _, real, examples = find_rcs(Path.cwd())
     stems = {_stem(p) for p in real + examples}
-    app, section = split_names(names, stems)
+    app = next((n for n in names if ":" not in n and n in stems), None)
     rc, is_example = choose_rc(obj.get("config_path"), app, Path.cwd())
+    _, section, selections = split_selection(names, stems, runnable_sections(rc))
     section = section or "development"
     if section not in runnable_sections(rc):
         raise click.UsageError(
@@ -601,6 +691,11 @@ def run_cmd(ctx, logs, detach, skip_rebuild, down, print_env, no_hosts, built_fl
 
     plan = resolve(rc, section, is_example=is_example)
     compose = Compose(plan, dry_run=dry_run)
+    selected: list[str] = []
+    if selections:
+        every = list(compose.config(all_profiles=True).get("services", {}))
+        groups = run_groups(plan.control, every, {s.split(":")[0] for s in selections})
+        selected = select_services(selections, groups, every)
     label = f"[{section}] ← {rc.relative_to(plan.root) if rc.resolve().is_relative_to(plan.root) else rc}"
     if is_example:
         label += " (tracked template — no real rc yet)"
@@ -621,6 +716,9 @@ def run_cmd(ctx, logs, detach, skip_rebuild, down, print_env, no_hosts, built_fl
     if clean_built:
         _built_cleanup(plan, None if all_projects else _project(plan, compose.config()), dry_run)
         return
+    if down and selected:
+        compose.run("rm", "--stop", "--force", *selected)
+        return
     if down:
         project = _project(plan, compose.config())
         compose.run("down", "--remove-orphans")
@@ -634,11 +732,16 @@ def run_cmd(ctx, logs, detach, skip_rebuild, down, print_env, no_hosts, built_fl
     for note in plan.notes:
         click.echo(f"  note: {note}")
 
-    cfg = compose.config()
-    if not skip_rebuild:
+    if selected:
+        click.echo(f"  only: {' '.join(selected)} (and what they depend on)")
+    cfg = stack_cfg = compose.config()
+    if selected:  # judge ports/names on the selection, wherever its profile is
+        full = compose.config(all_profiles=True)
+        cfg = {**full, "services": {k: v for k, v in full.get("services", {}).items() if k in selected}}
+    if not skip_rebuild and not selected:
         compose.run("down", "--remove-orphans", check=False)
         _remove_pinned(container_names(cfg), dry_run)
-    port = pick_caddy_port(plan, cfg, skip_rebuild=skip_rebuild)
+    port = pick_caddy_port(plan, stack_cfg, skip_rebuild=skip_rebuild)
     # Re-resolve with the real port: URL values (and rewritten production URLs) carry the suffix.
     plan = resolve(rc, section, is_example=is_example, port_suffix="" if port == "80" else f":{port}")
     plan.env["CADDY_HTTP_PORT"] = port
@@ -646,8 +749,10 @@ def run_cmd(ctx, logs, detach, skip_rebuild, down, print_env, no_hosts, built_fl
     if plan.rewritten:
         click.echo(f"  {len(plan.rewritten)} production URL(s) → {plan.env.get('APP_DOMAIN')}: {', '.join(plan.rewritten)}")
 
-    if not skip_rebuild:
+    if not skip_rebuild and not selected:
         _check_ports(published_ports(compose.config()), set(container_names(cfg)), dry_run)
+    elif not skip_rebuild:  # a selection may join a running stack: only its own ports must be free
+        _check_ports(published_ports(cfg), set(container_names(compose.config(all_profiles=True))), dry_run)
     if not no_hosts:
         ensure_hosts(plan.hosts, dry_run=dry_run)
     if uses_devmail(cfg):
@@ -680,16 +785,18 @@ def run_cmd(ctx, logs, detach, skip_rebuild, down, print_env, no_hosts, built_fl
                 compose.run("build", *stale)
 
     build = [] if skip_rebuild else ["--build"]
+    passthrough = [*passthrough, *selected]
     if logs:
         compose.run("up", "-d", *build, *passthrough)
         click.echo("Up (detached). Following logs — Ctrl-C detaches, containers keep running.")
         try:
-            compose.run("logs", "-f", "--tail=50", check=False)
+            compose.run("logs", "-f", "--tail=50", *selected, check=False)
         except KeyboardInterrupt:
             pass
     elif detach or skip_rebuild:
         compose.run("up", "-d", *build, *passthrough)
-        click.echo(f"Up (detached). Logs: operationsdo run --{FLAG_FOR.get(section, section)} --skip-rebuild --logs")
+        again = "".join(f" --{n}" for n in [*([app] if app else []), FLAG_FOR.get(section, section), *selections])
+        click.echo(f"Up (detached). Logs: operationsdo run{again} --skip-rebuild --logs")
     else:
         try:
             compose.run("up", *build, *passthrough, check=False)

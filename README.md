@@ -1737,6 +1737,7 @@ operationsdo run --staging-local         # [staging-local]: production values on
 operationsdo run --dev --print-env       # what compose would see, secrets masked
 operationsdo run --dev --down            # tear down
 operationsdo run --dev -- --no-deps core-backend   # after `--`: straight to `compose up`
+operationsdo run --dev --web:backend --scraper:backend:worker   # only those services
 ```
 
 `--dev` = `[development]`, `--prod` = `[production]`, `--stagging` = `--staging`; any other
@@ -1759,6 +1760,7 @@ network → `compose up --build`.
 | `CADDY_HTTP_PORT` / `CADDY_HTTP_FALLBACK_PORT` | Browser-facing port and its fallback (80 / 8081) |
 | `DEVMAIL_COMPOSE` | Path to the shared devmail compose when it is not beside the repo (`../devmail` or `../*/devmail`) |
 | `${VAR}` in a value | Expanded against the section's env plus `LOCAL_PORT_SUFFIX` |
+| `RUN_GROUP_<NAME>` | The services `--<name>` and `--<name>:<part>` select (below). Never exported to the containers |
 
 ```ini
 [staging-local]
@@ -1767,6 +1769,33 @@ DEPLOYMENT=none
 COMPOSE_FILE=docker-compose.dev-common.yml docker-compose.dev-core.yml
 APP_DOMAIN=staging.myapp.local
 CADDY_HTTP_FALLBACK_PORT=8081
+```
+
+### Only some services: `--<group>[:<part>...]`
+
+A suite runs several apps from one compose; usually you want one or two services, not all of them.
+
+```bash
+operationsdo run --staging-local --web                     # every service of the web group
+operationsdo run --staging-local --web:backend             # just its backend (+ what it depends on)
+operationsdo run --staging-local --web:backend --scraper:backend:worker   # several groups and parts
+operationsdo run --staging-local --down --scraper:worker   # stop + remove only that one
+```
+
+- **A group** is `RUN_GROUP_<NAME>` in the section: space-separated compose services, each `service`
+  or `part=service`. Without one, the services named `<group>` or `<group>-*` form it, so a compose
+  whose services are prefixed per app (`scraper-backend`, `scraper-worker`) needs no config.
+- **A part** is matched, in order: an alias (`part=`), a service name, `<group>-<part>`, the one service
+  ending `-<part>`. No match or several → the error lists the group's parts.
+- **Nothing else is touched.** No `compose down` of the stack, ports checked for the selection only,
+  `--down` removes only the selection. Their `depends_on` come up too (compose does that).
+- **Profiles:** a service behind a compose profile (opt-in workers, crons) can be selected by name.
+- A bare `--<name>` is an rc stem first, then a section, then a group; `--<name>:<part>` is always a
+  selection.
+
+```ini
+[staging-local]
+RUN_GROUP_WEB=backend frontend worker=backend-worker jobs=web-jobs-worker
 ```
 
 The compose files decide what a section *can* change: anything hardcoded there (Redis, the

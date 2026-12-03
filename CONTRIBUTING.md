@@ -42,3 +42,25 @@ newline (fixed in 0.45.1). Re-running a tag pipeline is safe: the registry uploa
 version and the GitHub step exits when the tag is already there. Do not run `scripts/publish-github.sh`
 by hand as part of a release — a tag push is the whole release.
 Never push to the GitHub repo directly — it holds snapshots, not history.
+
+## Workflow: branch, merge, release
+
+The private repo on GitLab (`operationsdo/operationsdo-cli`, default branch `master`) is the source.
+GitHub (`pamfilico/operationsdo-cli`) only ever receives release snapshots, made by CI.
+
+1. **Branch in a worktree** so parallel work never shares a checkout:
+   `git worktree add ../operationsdo-cli-wt-<topic> -b feat/<topic> origin/master`.
+2. **Change + test.** Every new command or option gets a test (above). `python -m pytest -q` must pass.
+3. **Merge to master** (fast-forward or merge commit) and push: `git push origin master`. CI runs the
+   tests on every push.
+4. **Release:** bump `version` in `pyproject.toml`, add a `CHANGELOG.md` entry, commit on master, then
+   `git tag vX.Y.Z && git push origin master vX.Y.Z`. On the tag, CI checks the tag equals the
+   pyproject version, publishes to the GitLab package registry, and `scripts/publish-github.sh`
+   pushes a clean snapshot (no history, no `.todos`/`docs/AUDIT`/CI files) to GitHub, tagged the same.
+5. **Install it:** `operationsdo update` (the latest GitHub tag), or `operationsdo update --version vX.Y.Z`.
+   Before the release reaches GitHub: `pipx install --force <path to the checkout>`.
+
+**The public snapshot is scanned and refused** when it contains a private project or host name
+(`PRIVATE_NAMES` in `scripts/publish-github.sh`) or a public IP address. Examples, tests, help texts
+and the CHANGELOG use placeholders (`web`, `scraper`, `shopapp`, `example.com`, 198.51.100.0/24).
+Run `scripts/publish-github.sh --dry-run` on a clean tree after tagging to check before pushing.
