@@ -353,7 +353,8 @@ def mask(key: str, value: str) -> str:
         return value
     # URLs keep their shape (scheme, host) — only the credentials go.
     if "://" in value:
-        return re.sub(r"(://[^:/@\s]+:)[^@\s]+@", r"\1***@", value)
+        # `*`, not `+`: redis://:password@host has an EMPTY user and still a password.
+        return re.sub(r"(://[^:/@\s]*:)[^@\s]+@", r"\1***@", value)
     return value[:3] + "***" if len(value) > 8 else "***"
 
 

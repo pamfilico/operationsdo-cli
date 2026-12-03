@@ -162,6 +162,8 @@ def test_mask_keeps_url_shape():
     assert mask("SQLALCHEMY_DATABASE_URI_CORE", "postgresql://u:pw@h:5432/d") == "postgresql://u:***@h:5432/d"
     assert mask("SECRET_KEY", "abcdefghijkl") == "abc***"
     assert mask("APP_DOMAIN", "app.local") == "app.local"
+    # password-only URL (redis): the user part is empty, the password must still go
+    assert mask("REDIS_URL", "redis://:s3cr3tpassword@redis:6379/0") == "redis://:***@redis:6379/0"
 
 
 def test_suite_layout_repo_root_and_stems(tmp_path: Path):

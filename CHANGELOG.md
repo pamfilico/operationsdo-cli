@@ -1,6 +1,12 @@
 # Changelog
 
 
+## 0.55.1 — 2026-12-03
+
+### Fixed
+- `run --print-env` masks the password of a URL with an empty user (`redis://:password@host`); before,
+  only `user:password@` was masked and a Redis password printed in full.
+
 ## 0.55.0 — 2026-12-03
 
 ### Added
