@@ -1,6 +1,12 @@
 # Changelog
 
 
+## 0.56.1 — 2026-12-04
+
+### Fixed
+- `admin apps delete` reads operations.do's app list as it is (`{"apps": [{"id", "spec": {"name"}}]}`);
+  0.56.0 found no app by name.
+
 ## 0.56.0 — 2026-12-04
 
 ### Added

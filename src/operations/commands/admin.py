@@ -138,8 +138,12 @@ def admin_apps_delete(ctx, reason, minutes, owner, container, names, backup_dir,
     _announce(data, reason)
     api = api_for(config, token=data["key"])
     apps = api.get("/do/apps") or []
-    apps = apps.get("apps", apps) if isinstance(apps, dict) else apps
-    by_name = {a.get("name"): a for a in apps}
+    apps = apps.get("apps", []) if isinstance(apps, dict) else apps
+
+    def _name(app: dict):  # operations.do serializes the DigitalOcean shape: spec.name, id
+        return app.get("name") or (app.get("spec") or {}).get("name")
+
+    by_name = {_name(a): a for a in apps}
     missing = [n for n in names if n not in by_name]
     if missing:
         raise click.ClickException(f"operations.do knows no app named {', '.join(missing)} "

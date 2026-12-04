@@ -126,3 +126,13 @@ def test_apps_delete_names_unknown_apps_before_touching_anything(rc, monkeypatch
     result = run(rc, "apps", "delete", "myapp-web", "--reason", "moved")
     assert result.exit_code != 0 and "myapp-web" in (result.output + result.stderr)
     assert api.calls == [("GET", "/do/apps")]
+
+
+def test_apps_delete_reads_operations_do_list_shape(rc, tmp_path, monkeypatch):
+    """GET /do/apps answers {"apps": [{"id": <do id>, "spec": {"name": …}}], "projects": […]}."""
+    api = FakeApi({"apps": [{"id": "do-9", "spec": {"name": "myapp-web"}}], "projects": []},
+                  {"do-9": {"spec": {"name": "myapp-web"}}})
+    monkeypatch.setattr(admin, "api_for", lambda config, token=None: api)
+    result = run(rc, "apps", "delete", "myapp-web", "--reason", "moved", "--backup-dir", str(tmp_path))
+    assert result.exit_code == 0, result.output + result.stderr
+    assert ("DELETE", "/do/apps/do-9") in api.calls
