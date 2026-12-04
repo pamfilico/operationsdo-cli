@@ -1,6 +1,17 @@
 # Changelog
 
 
+## 0.56.0 — 2026-12-04
+
+### Added
+- `admin token --reason … [--minutes N] -- <command>`: mints a temporary account-wide (`*`) key ON the
+  production host (SSH to the rc's droplet → the backend's `POST /internal/keys/temporary`; needs
+  operations.do ≥ 2026-12-04), expiring after ≤ 60 minutes and audited, and runs one command with it in
+  `OPERATIONS_API_KEY` / `OPERATIONS_ADMIN_TOKEN`. The key is never printed.
+- `admin apps delete NAME… --reason …`: deletes App Platform apps through operations.do (no DigitalOcean
+  token on this machine), each spec written to `--backup-dir` first; refuses an app that still serves a
+  custom domain.
+
 ## 0.55.1 — 2026-12-03
 
 ### Fixed

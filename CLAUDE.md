@@ -4,6 +4,8 @@ The `operationsdo` CLI. Private source of truth: GitLab `operationsdo/operations
 Public copy: https://github.com/pamfilico/operationsdo-cli — a **generated snapshot per release**, never
 pushed to by hand. Read `CONTRIBUTING.md` (tests, rules, **Releasing**) before changing anything.
 
+**Open work:** read .todos/ at the start of a session (or run /todos) and mention open items to the user.
+
 ## Before you commit
 - `git branch --show-current` first. Other sessions leave their feature branches checked out here
   (e.g. `feat/...`) with uncommitted files (`uv.lock`). Never commit onto a branch that is not yours.
