@@ -131,15 +131,32 @@ def check_registry_auth(config, **kw):
 
 
 def check_ssh_connect(config, **kw):
-    """Check SSH connectivity to the droplet."""
+    """Check SSH connectivity to the droplet.
+
+    Uses the deploy's own SSH factory when given (key auth from DROPLET_SSH_KEY_PATH/_B64, the same path
+    the deploy takes). A hardened droplet refuses passwords, so a password-only probe failed there
+    while the deploy itself connected fine (an app, 2026-12-05).
+    """
     dry_run = kw.get("dry_run", False)
     host = config.get("DROPLET_IP", "")
     user = config.get("DROPLET_USER", "")
     password = config.get("DROPLET_PASSWORD", "")
-    if not host or not user or not password:
-        return _result("SSH connection", False, "Missing DROPLET_IP, DROPLET_USER, or DROPLET_PASSWORD")
+    has_key = bool(config.get("DROPLET_SSH_KEY_PATH") or config.get("DROPLET_SSH_KEY_B64"))
+    if not host or not user or not (password or has_key):
+        return _result("SSH connection", False,
+                       "Missing DROPLET_IP, DROPLET_USER, or a credential (DROPLET_SSH_KEY_PATH/_B64 or DROPLET_PASSWORD)")
     if dry_run:
         return _skip("SSH connection", "dry-run")
+    ssh_factory = kw.get("ssh_factory")
+    if ssh_factory:
+        try:
+            with ssh_factory() as conn:
+                rc, _, _ = conn.run("echo ok", stream=False)
+            return _result(f"SSH connection ({host})", rc == 0, "" if rc == 0 else f"exit {rc}")
+        except Exception as e:
+            return _result(f"SSH connection ({host})", False, str(e))
+    if not password:
+        return _skip("SSH connection", "key auth: checked by the deploy's own connection")
     try:
         import paramiko
 
@@ -204,6 +221,12 @@ def check_repo_accessible(config, **kw):
         return _result("Repository accessible", False, "git not found on PATH")
 
 
+def _client_scoped_403(config, status_code) -> bool:
+    """A client-scoped key (OPERATIONS_CLIENT_ID set) is refused the account-wide /sdk/* routes by
+    design; that is not a deploy problem."""
+    return status_code == 403 and bool((config.get("OPERATIONS_CLIENT_ID") or "").strip())
+
+
 def check_api_health(config, **kw):
     """Check API health endpoint."""
     api_key = config.get("OPERATIONS_API_KEY", "")
@@ -221,6 +244,8 @@ def check_api_health(config, **kw):
         )
         if resp.status_code == 200:
             return _result("API health", True)
+        if _client_scoped_403(config, resp.status_code):
+            return _skip("API health", "client-scoped key: account /sdk route out of scope")
         return _result("API health", False, f"HTTP {resp.status_code}")
     except requests.ConnectionError as e:
         return _result("API health", False, f"Connection error: {e}")
@@ -243,6 +268,8 @@ def check_api_deploy_status(config, **kw):
             headers={"X-API-Key": api_key},
             timeout=10,
         )
+        if _client_scoped_403(config, resp.status_code):
+            return _skip("API deploy status", "client-scoped key: account /sdk route out of scope")
         if resp.status_code != 200:
             return _result("API deploy status", False, f"HTTP {resp.status_code}")
         data = resp.json()
@@ -265,6 +292,17 @@ def _ops_api_client(config) -> OpsApiClient | None:
     return None
 
 
+def _dns_client(config):
+    """The same DNS client the `dns` commands use: an rc that names its client goes through the per-client
+    routes (``/sdk/dns/clients/<client>/…``, the key's ``client:<slug>:dns:<name>:read`` grant), an rc without
+    one through the account routes. Preflight used the account route for every rc, so a client-scoped key got
+    403 "Insufficient scope" and CI had to run `deploy --skip-preflight` (an app, 2026-12-05)."""
+    if not (config.get("OPERATIONS_API_KEY") or "").strip() or not (config.get("OPERATIONS_API_URL") or "").strip():
+        return None
+    from operations.commands.dns import _DnsClient
+    return _DnsClient(config)
+
+
 def check_dns_authoritative(config, **kw):
     """Fetch DNS from operations.do and verify Caddy A records match DROPLET_IP."""
     droplet_ip = config.get("DROPLET_IP", "")
@@ -274,7 +312,7 @@ def check_dns_authoritative(config, **kw):
     if not root_domain:
         return _skip("DNS authoritative (operations.do)", "ROOT_DOMAIN not configured")
 
-    client = _ops_api_client(config)
+    client = _dns_client(config)
     if client is None:
         return _skip("DNS authoritative (operations.do)", "OPERATIONS_API_KEY not configured")
 

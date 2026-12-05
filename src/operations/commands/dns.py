@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+import os
+
 import click
 
 from operations.ops_api import Api, api_base
@@ -35,8 +37,12 @@ class _DnsClient:
     scope to add — ``operationsdo client key grant`` adds it).
     """
 
-    def __init__(self, config: dict):
-        api_key = (config.get("OPERATIONS_API_KEY") or "").strip()
+    def __init__(self, config: dict | None):
+        config = config or {}
+        # The rc's own key first; with no rc (or no key in it), the temporary account key
+        # `operationsdo admin token -- operationsdo do dns …` hands over in the environment.
+        api_key = ((config.get("OPERATIONS_API_KEY") or "").strip()
+                   or (os.environ.get("OPERATIONS_ADMIN_TOKEN") or "").strip())
         if not api_key:
             raise click.ClickException(
                 "No OPERATIONS_API_KEY in the rc. DNS goes through operations.do with the app's own "

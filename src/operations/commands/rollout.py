@@ -44,6 +44,8 @@ from __future__ import annotations
 import click
 import requests
 
+from operations import tenancy
+from operations.commands import sync
 from operations.compose_helpers import pubsub_worker_scale_flag
 from operations.deploy_timing import phase as timing_phase
 
@@ -95,8 +97,12 @@ def _compose_base(config, registry: bool) -> str:
         "COMPOSE_FILE_REGISTRY" if registry else "COMPOSE_FILE", "docker-compose.yml"
     )
     env_file = config.get("ENV_FILE", ".env")
+    # A tenant pulls with its OWN registry credential (tenancy.docker_env); exported, so the
+    # sequential `docker pull` loop inherits it too.
+    docker_env = tenancy.docker_env(config)
+    export = f"export {docker_env.strip()} && " if docker_env else ""
     return (
-        f"cd {config['DEPLOY_PATH']} && "
+        f"cd {config['DEPLOY_PATH']} && {export}"
         f"docker compose --env-file {env_file} -f {compose_file}"
     )
 
@@ -135,6 +141,8 @@ def compose_up_no_wait(ssh, config, tag: str, *, registry: bool) -> int:
     scale = pubsub_worker_scale_flag(config)
     prefix = f"IMAGE_TAG={tag} docker compose"
     cmd = f"{base.replace('docker compose', prefix, 1)} up -d{scale}"
+    if tenancy.is_shared(ssh, config):
+        cmd = tenancy.locked(cmd, config)
     exit_code, _, _ = ssh.run(cmd, stream=True)
     return exit_code
 
@@ -161,10 +169,16 @@ def pull_images_sequentially(ssh, config, tag: str, *, timeout_s: int) -> int:
     base = _compose_base(config, registry=True)
     prefix = f"IMAGE_TAG={tag} docker compose"
     list_images = f"{base.replace('docker compose', prefix, 1)} config --images"
+    # The tenant's DOCKER_CONFIG must reach the pull loop: the export inside `base` only lives in
+    # the $(…) subshell that lists the images (2026-12-05: every tenant pull was "access forbidden").
+    docker_env = tenancy.docker_env(config)
+    export = f"export {docker_env.strip()}; " if docker_env else ""
     cmd = (
-        f"set -o pipefail; imgs=$({list_images} | sort -u) || exit 1; "
+        f"set -o pipefail; {export}imgs=$({list_images} | sort -u) || exit 1; "
         f"timeout -k 30 {int(timeout_s)} sh -c 'for i in \"$@\"; do "
-        f"s=$(date +%s); docker pull -q \"$i\" >/dev/null || exit 1; "
+        f"s=$(date +%s); n=0; until docker pull -q \"$i\" >/dev/null; do n=$((n+1)); "
+        f"[ $n -ge {sync.CRED_RETRIES} ] && exit 1; echo \"retrying $i in {sync.CRED_RETRY_SLEEP}s\"; "
+        f"sleep {sync.CRED_RETRY_SLEEP}; done; "
         f"echo \"pulled $i in $(( $(date +%s) - s ))s\"; done' _ $imgs"
     )
     click.echo("Pulling images one at a time (one download per distinct image)...")
@@ -202,11 +216,14 @@ def compose_up_wait(ssh, config, tag: str, *, registry: bool, wait_timeout: int)
         f"{base.replace('docker compose', prefix, 1)} "
         f"up -d {pull} --wait --wait-timeout {wait_timeout}{scale}"
     )
+    if tenancy.is_shared(ssh, config):
+        # One tenant recreates containers at a time; pulls above run unlocked.
+        cmd = tenancy.locked(cmd, config)
     exit_code, _, _ = ssh.run(cmd, stream=True)
     return exit_code
 
 
-def prune_disk(ssh, config) -> None:
+def prune_disk(ssh, config, *, keep: list[str] | None = None) -> None:
     """Reclaim disk AFTER a healthy release — the durable fix for the #1 cause of a wedged deploy.
 
     Every registry deploy pulls fresh ~GB images and leaves the previous versions behind as unused
@@ -221,6 +238,17 @@ def prune_disk(ssh, config) -> None:
     trips ``operationsdo droplet scan``'s tampering tripwire; keeping it inside the deploy keeps the box scan-clean.
     """
     if str(config.get("DISABLE_IMAGE_PRUNE", "")).strip().lower() in ("1", "true", "yes"):
+        return
+    if tenancy.is_shared(ssh, config):
+        # Neighbours' images and every volume are not ours to remove: only this tenant's old tags.
+        cmd = tenancy.prune_own_images_cmd(config, keep or [])
+        if cmd is None:
+            click.echo("Reclaiming disk skipped: shared host and no REGISTRY_IMAGE to tell our images apart")
+            return
+        click.echo(f"Reclaiming disk: this tenant's old image tags (keeping {', '.join(k for k in (keep or []) if k)})")
+        code, _, err = ssh.run(tenancy.locked(f"{cmd}; df -h / | tail -1", config), stream=True)
+        if code != 0:
+            click.echo(f"  ⚠ disk reclaim exited {code} (non-fatal): {err}", err=True)
         return
     until = (config.get("IMAGE_PRUNE_UNTIL") or "72h").strip()
     click.echo(f"Reclaiming disk: docker image prune (unused > {until}) + unused volumes")
@@ -261,6 +289,8 @@ def reload_edge(ssh, config, *, registry: bool) -> None:
     the new config before swapping, so a broken Caddyfile keeps the old one serving — never an outage.
     A non-zero reload is surfaced as a warning, not a hard failure (the app rollout already passed).
     """
+    if tenancy.is_shared(ssh, config):
+        return   # the host's edge: install_edge_site() handles it
     svc = (config.get("EDGE_SERVICE") or "").strip()
     if not svc:
         return
@@ -270,6 +300,24 @@ def reload_edge(ssh, config, *, registry: bool) -> None:
     code, _, err = ssh.run(f"{base} exec -T {svc} {reload_cmd}", stream=True)
     if code != 0:
         click.echo(f"  ⚠ edge reload exited {code}; edge keeps its previous config: {err}", err=True)
+
+
+def install_edge_site(ssh, config) -> bool:
+    """Shared host: put this tenant's EDGE_SITE into the host edge. True when it is live.
+
+    Validated against the whole edge config before the reload; any failure restores the previous
+    site file, so one tenant's broken Caddy snippet never takes the neighbours' sites down.
+    """
+    cmd = tenancy.edge_install_cmd(config)
+    if cmd is None:
+        return True
+    click.echo(f"Edge: installing {config['EDGE_SITE']} as {tenancy.slug(config)}.caddy on the host edge")
+    _, out, err = ssh.run(tenancy.locked(cmd, config), stream=False)
+    if "EDGE_OK" in (out or ""):
+        click.echo("  ✓ edge validated + reloaded")
+        return True
+    click.echo(f"  ✗ edge site rejected; the previous one was restored: {(out or err or '').strip()[-400:]}", err=True)
+    return False
 
 
 def run(
@@ -288,6 +336,12 @@ def run(
     """
     last_good = read_last_good(ssh, config)
     click.echo(f"Rollout: {last_good or '(no recorded good release)'} -> {tag}")
+    if tenancy.is_shared(ssh, config) and not install_edge_site(ssh, config):
+        # Before any container changes: a site the edge refuses would make this release unreachable.
+        raise click.ClickException(
+            "The host edge refused this tenant's EDGE_SITE (caddy validate failed); nothing was "
+            "deployed and the previous site file is serving. Fix the Caddy snippet and re-run."
+        )
 
     def _attempt(candidate: str) -> list[str]:
         """Deploy candidate; return a list of problems (empty == healthy)."""
@@ -315,7 +369,7 @@ def run(
 
     if not problems:
         write_last_good(ssh, config, tag)
-        prune_disk(ssh, config)
+        prune_disk(ssh, config, keep=[tag, last_good or "", "latest"])
         reload_edge(ssh, config, registry=registry)
         click.echo(f"\n✓ Release {tag} is healthy and recorded as last-known-good.")
         return

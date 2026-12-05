@@ -42,6 +42,8 @@ from pathlib import Path
 
 import click
 
+from operations import tenancy
+
 from operations.config import find_config, validate
 from operations.ssh import SSHConnection, load_private_key
 
@@ -281,10 +283,13 @@ HANDLERS = {
 
 
 def run(ctx, modules: list[str], check: bool) -> None:
+    """Per-rc hardening. Refused on a shared host (the host's profile: `operationsdo host apply`)."""
     config = ctx.obj.get("config")
     if config is None:
         raise click.UsageError(f"Config file not found: {ctx.obj.get('_config_path', '.operationsdorc')}")
     validate(config, SSH_KEYS)
+    if not check:
+        tenancy.refuse_host_owned("harden", config)
 
     path = find_config(ctx.obj.get("config_path"), ctx.obj.get("target", "production"))
     security = parse_security(path)
@@ -318,6 +323,8 @@ def run(ctx, modules: list[str], check: bool) -> None:
         password=config.get("DROPLET_PASSWORD", ""), pkey=load_private_key(config),
         dry_run=conn_dry, verbose=ctx.obj["verbose"],
     ) as ssh:
+        if not check:
+            tenancy.refuse_host_owned("harden", config, ssh)
         for name in selected:
             HANDLERS[name](ssh, config, security.get(name, {}), check=check, dry_run=ctx.obj["dry_run"])
             click.echo("")

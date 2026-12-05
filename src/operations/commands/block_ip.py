@@ -31,6 +31,8 @@ import ipaddress
 
 import click
 
+from operations import tenancy
+
 from operations.config import validate
 from operations.ssh import SSHConnection, load_private_key
 
@@ -101,6 +103,8 @@ def run(ctx, ips: tuple[str, ...], persist: bool, unblock: bool, list_only: bool
     with SSHConnection(host=config["DROPLET_IP"], user=config["DROPLET_USER"],
                        password=config.get("DROPLET_PASSWORD", ""), pkey=load_private_key(config),
                        verbose=ctx.obj["verbose"]) as ssh:
+        if not list_only:
+            tenancy.refuse_host_owned("block-ip", config, ssh)
         for c in cmds:
             rc, out, err = ssh.run(c, stream=False)
             if rc != 0 and "true" not in c:

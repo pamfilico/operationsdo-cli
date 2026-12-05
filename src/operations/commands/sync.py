@@ -2,13 +2,26 @@
 
 import click
 
-from operations import gitlab_access
+from operations import gitlab_access, tenancy
 
 REQUIRED_KEYS = [
     "DROPLET_IP", "DROPLET_USER", "DROPLET_PASSWORD",
     "GITLAB_REPO_URL", "GITLAB_BRANCH", "DEPLOY_PATH",
 ]
 
+
+
+#: A deploy token operations.do has just minted is refused by GitLab for a few seconds (seen on
+#: 2026-12-05: the clone and then the registry pull failed right after the mint, and both worked
+#: a minute later). Every deploy mints a fresh one, so git and docker pull retry briefly.
+CRED_RETRIES = 6
+CRED_RETRY_SLEEP = 10
+
+
+def retried(cmd: str, tries: int = CRED_RETRIES, sleep: int = CRED_RETRY_SLEEP) -> str:
+    """``cmd`` retried in the remote shell; exits non-zero only when the last try failed."""
+    return (f"n=0; until {cmd}; do n=$((n+1)); [ $n -ge {tries} ] && exit 1; "
+            f"echo 'retrying in {sleep}s (a fresh deploy token can take a moment)'; sleep {sleep}; done")
 
 def run(ssh, config, registry=False, keep_running=False, **kwargs):
     """Clone or update the repository on the droplet."""
@@ -39,8 +52,9 @@ def run(ssh, config, registry=False, keep_running=False, **kwargs):
     if "not-exists" in output or "exists" not in output:
         # Clone
         click.echo(f"Cloning {repo_url} -> {deploy_path}")
-        ssh.run(f"rm -rf {deploy_path}", stream=False)
-        exit_code, _, _ = ssh.run(f"git clone -b {branch} {auth_url} {deploy_path}", stream=True)
+        exit_code, _, _ = ssh.run(
+            retried(f"rm -rf {deploy_path} && git clone -b {branch} {auth_url} {deploy_path}"),
+            stream=True)
         if exit_code != 0:
             raise click.ClickException("Failed to clone repository")
     else:
@@ -50,7 +64,10 @@ def run(ssh, config, registry=False, keep_running=False, **kwargs):
             # The credential baked into origin at clone time may have been rotated
             # since; point origin at the current one before fetching.
             ssh.run(f"cd {deploy_path} && git remote set-url origin '{auth_url}'", stream=False)
-        ssh.run(f"cd {deploy_path} && git fetch --all", stream=True)
+        # Checked: an unnoticed failed fetch would reset to the OLD origin ref and deploy stale code.
+        exit_code, _, _ = ssh.run(retried(f"cd {deploy_path} && git fetch --all"), stream=True)
+        if exit_code != 0:
+            raise click.ClickException("Failed to fetch the repository (credential refused?)")
         exit_code, _, _ = ssh.run(
             f"cd {deploy_path} && git reset --hard origin/{branch}", stream=True
         )
@@ -72,6 +89,10 @@ def run(ssh, config, registry=False, keep_running=False, **kwargs):
             f"cd {deploy_path} && docker compose --env-file {env_file} -f {compose_file} down 2>/dev/null || true",
             stream=True,
         )
+        if tenancy.is_shared(ssh, config):
+            click.echo("Shared host: leftover sweep skipped (other tenants' containers live here)")
+            ssh.run(f"ls -lah {deploy_path}", stream=True)
+            return
         # Sweep leftovers the compose file no longer knows about (renamed services,
         # a previous compose file's containers) — but NEVER the CI runner or the
         # job container it is executing this deploy from.

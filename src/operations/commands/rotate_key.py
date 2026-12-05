@@ -37,10 +37,14 @@ from pathlib import Path
 import click
 import paramiko
 
+import base64
+import io
+
+from operations import tenancy
 from operations.commands import setup_key as _setup_key
 from operations.commands.rotate_env import upload_rc_and_verify
 from operations.config import find_config, load_config
-from operations.ssh import SSHConnection
+from operations.ssh import SSHConnection, load_private_key
 
 
 def run(ctx, keep_others: bool = False, upload: bool = True) -> None:
@@ -50,6 +54,10 @@ def run(ctx, keep_others: bool = False, upload: bool = True) -> None:
     target = ctx.obj.get("target", "production")
     rc_path = Path(find_config(ctx.obj.get("config_path"), target))
     dry = ctx.obj["dry_run"]
+
+    if tenancy.rc_host(config):
+        _rotate_tenant(ctx, config, rc_path, target, upload=upload)
+        return
 
     click.echo("rotate-key: step 1/4 — generate + install + verify new key (setup-key --regenerate)")
     _setup_key.run(ctx, key_path=None, regenerate=True)
@@ -95,3 +103,45 @@ def run(ctx, keep_others: bool = False, upload: bool = True) -> None:
     click.echo("rotate-key: step 4/4 — upload rc to GitLab (File CI variable) + verify")
     upload_rc_and_verify(rc_path, fresh, dry_run=False)
     click.echo("Done. Old key is no longer authorised on the droplet; CI deploys with the new one.")
+
+
+def _rotate_tenant(ctx, config, rc_path: Path, target: str, *, upload: bool) -> None:
+    """A tenant of a shared host replaces ONLY its own ``ops-tenant:<slug>`` line.
+
+    The other lines (the host's, break-glass, every neighbour's) are the host's to manage, so
+    ``--keep-others`` does not apply. The new key lives only in the rc (``DROPLET_SSH_KEY_B64``) and
+    the GitLab File variable — no .pem on disk.
+    """
+    name = tenancy.slug(config)
+    tag = tenancy.tenant_tag(name)
+    current = load_private_key(config)
+    if current is None:
+        raise click.ClickException("No DROPLET_SSH_KEY_B64 in the rc: a tenant authenticates with its own key. "
+                                   f"Ask the host for one: `operationsdo host tenant add {tenancy.rc_host(config)} --rc {rc_path}`.")
+    if ctx.obj["dry_run"]:
+        click.echo(f"  [dry-run] would replace the '{tag}' line on {config['DROPLET_IP']}, write the new key "
+                   "into the rc and upload it")
+        return
+    private, public = tenancy.new_keypair(tag)
+    new_key = paramiko.Ed25519Key.from_private_key(io.StringIO(private))
+    click.echo(f"rotate-key (tenant {name}): step 1/3 — replace our own line, leave every other line alone")
+    with SSHConnection(host=config["DROPLET_IP"], user=config["DROPLET_USER"], password="",
+                       pkey=current, verbose=ctx.obj["verbose"]) as ssh:
+        _, out, err = ssh.run(tenancy.locked(tenancy.set_tagged_key_cmd(tag, public), config), stream=False)
+    if "KEY_OK" not in (out or ""):
+        raise click.ClickException(f"Failed to update authorized_keys: {(err or out).strip()}")
+    click.echo("rotate-key: step 2/3 — log in with the new key")
+    with SSHConnection(host=config["DROPLET_IP"], user=config["DROPLET_USER"], password="",
+                       pkey=new_key, verbose=ctx.obj["verbose"]) as ssh:
+        _, out, _ = ssh.run("echo key-auth-ok", stream=False)
+    if "key-auth-ok" not in (out or ""):
+        raise click.ClickException("The new key did NOT log in. The old one is gone from the box: use the host "
+                                   f"(`operationsdo host tenant add {tenancy.rc_host(config)} --rc {rc_path}`) to reissue.")
+    _setup_key._upsert_rc_section(rc_path, target, {
+        "DROPLET_SSH_KEY_B64": base64.b64encode(private.encode()).decode()})
+    click.echo(f"  ✓ new key verified and written to [{target}] in {rc_path.name}")
+    if not upload:
+        click.echo("  --no-upload: CI still holds the OLD key — run `operationsdo gitlab upsert-var` before the next deploy.")
+        return
+    click.echo("rotate-key: step 3/3 — upload rc to GitLab (File CI variable) + verify")
+    upload_rc_and_verify(rc_path, load_config(rc_path, target), dry_run=False)

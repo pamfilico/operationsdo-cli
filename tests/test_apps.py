@@ -51,7 +51,7 @@ class FakeClient:
 
 
 def _patch(monkeypatch, client):
-    monkeypatch.setattr(apps_cmd, "client_from_ctx", lambda ctx: client)
+    monkeypatch.setattr(apps_cmd, "reader_from_ctx", lambda ctx: client)
 
 
 # ── spec traversal ──────────────────────────────────────────────────────────────
@@ -244,3 +244,100 @@ def test_delete_dry_run_does_not_call_the_api(monkeypatch):
     result = CliRunner().invoke(cli, ["--dry-run", "apps", "delete", "app-1", "--yes"])
     assert result.exit_code == 0, result.output
     assert client.deletes == []
+
+
+# ── reads go through operations.do (do.apps), never DigitalOcean directly ─────────
+class FakeOpsApps:
+    def __init__(self):
+        self.calls = []
+
+    def list(self):
+        self.calls.append("list")
+        return {"apps": [{"id": "app-1", "spec": {"name": "demo-prod"}, "app_spec": SPEC,
+                          "default_ingress": "https://x.app"}], "projects": []}
+
+    def get(self, app_id):
+        self.calls.append(("get", app_id))
+        return {"app": {"id": app_id, "spec": {"name": "demo-prod"}}}
+
+    def spec(self, app_id):
+        self.calls.append(("spec", app_id))
+        return SPEC
+
+    def refresh(self):
+        self.calls.append("refresh")
+
+    def update_spec(self, app_id, spec):
+        self.calls.append(("update_spec", app_id, [d.get("domain") for d in spec.get("domains") or []]))
+        return {"spec": spec}
+
+    def delete(self, app_id):
+        self.calls.append(("delete", app_id))
+
+
+def _ops_reader(monkeypatch, fake):
+    reader = apps_cmd._OpsAppsReader.__new__(apps_cmd._OpsAppsReader)
+    reader.apps = fake
+    monkeypatch.setattr(apps_cmd, "reader_from_ctx", lambda ctx: reader)
+    # Nothing in `do apps` may talk to DigitalOcean directly any more (rule operationsdo-only).
+    assert not hasattr(apps_cmd, "client_from_ctx")
+    return reader
+
+
+def test_list_and_find_domain_read_the_full_spec_from_operationsdo(monkeypatch):
+    fake = FakeOpsApps()
+    _ops_reader(monkeypatch, fake)
+    out = CliRunner().invoke(cli, ["do", "apps", "list", "--refresh"])
+    assert out.exit_code == 0, out.output
+    assert "demo-prod" in out.output and "demo.co" in out.output
+    assert fake.calls[:2] == ["refresh", "list"]
+    found = CliRunner().invoke(cli, ["do", "apps", "find-domain", "old.example"])
+    assert found.exit_code == 0 and "app-1" in found.output
+
+
+def test_spec_and_domains_use_the_synced_spec(monkeypatch):
+    fake = FakeOpsApps()
+    _ops_reader(monkeypatch, fake)
+    out = CliRunner().invoke(cli, ["do", "apps", "domains", "app-1"])
+    assert out.exit_code == 0, out.output
+    assert "demo.co" in out.output and ("spec", "app-1") in fake.calls
+
+
+def test_reads_without_an_operationsdo_key_say_how_to_get_one(monkeypatch, tmp_path):
+    monkeypatch.delenv("OPERATIONS_ADMIN_TOKEN", raising=False)
+    monkeypatch.chdir(tmp_path)
+    out = CliRunner().invoke(cli, ["do", "apps", "list"])
+    assert out.exit_code != 0
+    assert "admin token" in out.output
+
+
+def test_release_domain_and_delete_write_through_operationsdo(monkeypatch):
+    fake = FakeOpsApps()
+    _ops_reader(monkeypatch, fake)
+    domains = [d.get("domain") for d in SPEC.get("domains") or []]
+    assert domains, "SPEC fixture needs a custom domain"
+    r = CliRunner().invoke(apps_cmd.apps_group, ["release-domain", "app-1", "--domain", domains[0], "--yes"],
+                           obj={"config": {}})
+    assert r.exit_code == 0, r.output
+    assert ("update_spec", "app-1", domains[1:]) in fake.calls
+    # delete refuses while the (fake, unchanged) spec still claims domains; with none it deletes
+    monkeypatch.setattr(fake, "spec", lambda app_id: {**SPEC, "domains": []})
+    r = CliRunner().invoke(apps_cmd.apps_group, ["delete", "app-1", "--yes"], obj={"config": {}})
+    assert r.exit_code == 0, r.output
+    assert ("delete", "app-1") in fake.calls
+
+
+def test_restore_spec_puts_the_backup_back_and_refuses_another_apps_spec(monkeypatch, tmp_path):
+    fake = FakeOpsApps()
+    _ops_reader(monkeypatch, fake)
+    good = tmp_path / "spec.json"
+    good.write_text(json.dumps(SPEC))
+    r = CliRunner().invoke(apps_cmd.apps_group, ["restore-spec", "app-1", "--file", str(good), "--yes"],
+                           obj={"config": {}})
+    assert r.exit_code == 0, r.output
+    assert any(c[0] == "update_spec" for c in fake.calls if isinstance(c, tuple))
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({**SPEC, "name": "someone-else"}))
+    r = CliRunner().invoke(apps_cmd.apps_group, ["restore-spec", "app-1", "--file", str(other), "--yes"],
+                           obj={"config": {}})
+    assert r.exit_code != 0 and "refusing" in r.output

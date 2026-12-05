@@ -17,9 +17,11 @@ Platform holds and nothing else does:
    Removing the domain from the app spec makes DigitalOcean drop the records
    itself (``operationsdo do apps release-domain``).
 
-There is no ``/sdk/apps`` endpoint on operations.do, so these talk to the
-DigitalOcean v2 API directly via :mod:`operations.do_client` — which is all
-``doctl`` ever did, minus the external binary and its separate auth.
+The READ commands (``list``, ``get``, ``spec``, ``env``, ``domains``, ``find-domain``) go through
+operations.do (``operationsdo.do.apps`` in the SDK): the DigitalOcean token stays there, no doctl.
+They need a key with the ``apps`` / ``apps:read`` scope — the list is the whole account, so a key
+scoped to one client is refused. One-off: ``operationsdo admin token --reason … -- operationsdo do
+apps list``. ``release-domain`` and ``delete`` too (a key with ``apps`` / ``apps:write``).
 
 Typical migration opening move::
 
@@ -36,7 +38,63 @@ from pathlib import Path
 
 import click
 
-from operations.do_client import client_from_ctx
+import os
+
+from operations.ops_api import api_for
+
+
+class _OpsAppsReader:
+    """The read half of the DigitalOcean client, served by operations.do (``do.apps``).
+
+    Same ``get``/``paginate`` shape the commands already use; the app's spec is operations.do's last
+    sync of it (``--refresh`` on ``list`` re-syncs first).
+    """
+
+    def __init__(self, ctx):
+        config = (ctx.obj or {}).get("config") or {}
+        # `operationsdo admin token -- …` hands over an account key; it beats an rc key, which is
+        # usually scoped to one client and cannot read the account's apps.
+        token = (os.environ.get("OPERATIONS_ADMIN_TOKEN") or "").strip() or None
+        if not token and not any((config.get(k) or "").strip()
+                                 for k in ("OPERATIONS_GITLAB_API_KEY", "OPERATIONS_API_KEY")):
+            raise click.ClickException(
+                "do apps reads through operations.do and needs a key with the `apps` scope: run it "
+                "under `operationsdo admin token --reason \"…\" -- operationsdo do apps …`.")
+        self.apps = api_for(config, token=token).sdk.do.apps
+
+    @staticmethod
+    def _shape(app: dict) -> dict:
+        spec = app.get("app_spec") or app.get("spec") or {}
+        return {**app, "spec": spec}
+
+    def refresh(self):
+        self.apps.refresh()
+
+    def paginate(self, path, key, params=None):
+        return [self._shape(a) for a in (self.apps.list() or {}).get("apps") or []]
+
+    def get(self, path, params=None):
+        app_id = path.rstrip("/").rsplit("/", 1)[-1]
+        data = self.apps.get(app_id) or {}
+        app = data.get("app") or {}
+        try:
+            app = {**app, "app_spec": self.apps.spec(app_id)}
+        except click.ClickException:
+            pass
+        return {"app": self._shape(app)}
+
+    # The two writes `release-domain` and `delete` need (a key with apps / apps:write).
+    def put(self, path, body):
+        app_id = path.rstrip("/").rsplit("/", 1)[-1]
+        return self.apps.update_spec(app_id, body["spec"])
+
+    def delete(self, path):
+        app_id = path.rstrip("/").rsplit("/", 1)[-1]
+        return self.apps.delete(app_id)
+
+
+def reader_from_ctx(ctx) -> _OpsAppsReader:
+    return _OpsAppsReader(ctx)
 
 
 def _yaml_dump(data) -> str:
@@ -99,15 +157,20 @@ def apps_group(ctx):
 
 @apps_group.command("list")
 @click.option("--json", "as_json", is_flag=True, help="Emit the raw API objects.")
+@click.option("--refresh", is_flag=True, help="Ask operations.do to re-sync the account first "
+                                              "(runs in the background; list again in a minute).")
 @click.pass_context
-def list_apps(ctx, as_json):
+def list_apps(ctx, as_json, refresh):
     """List every app with its id, name, default ingress and custom domains.
 
     Replaces ``doctl apps list``. The extra column over doctl is the custom
     domain list, which is what you actually need when working out which app is
     holding a domain you want to move.
     """
-    client = client_from_ctx(ctx)
+    client = reader_from_ctx(ctx)
+    if refresh:
+        client.refresh()
+        click.echo("Re-sync started in operations.do; showing the cached list.", err=True)
     apps = client.paginate("/apps", "apps")
     if as_json:
         click.echo(json.dumps(apps, indent=2))
@@ -130,7 +193,7 @@ def list_apps(ctx, as_json):
 @click.pass_context
 def get_app(ctx, app_id):
     """Show one app's full API object as JSON."""
-    click.echo(json.dumps(_fetch_app(client_from_ctx(ctx), app_id), indent=2))
+    click.echo(json.dumps(_fetch_app(reader_from_ctx(ctx), app_id), indent=2))
 
 
 @apps_group.command("spec")
@@ -147,7 +210,7 @@ def get_spec(ctx, app_id, fmt, output):
     of a running App Platform deployment, so the file you write here is your
     rollback.
     """
-    spec = _fetch_app(client_from_ctx(ctx), app_id).get("spec", {})
+    spec = _fetch_app(reader_from_ctx(ctx), app_id).get("spec", {})
     text = _yaml_dump(spec) if fmt == "yaml" else json.dumps(spec, indent=2)
     if output:
         Path(output).write_text(text, encoding="utf-8")
@@ -179,7 +242,7 @@ def app_env(ctx, app_id, fmt, component):
     decrypted through the API — recover those from wherever they were originally
     issued.
     """
-    spec = _fetch_app(client_from_ctx(ctx), app_id).get("spec", {})
+    spec = _fetch_app(reader_from_ctx(ctx), app_id).get("spec", {})
     envs = _collect_envs(spec)
     if component:
         envs = [e for e in envs if e[0].endswith(f"/{component}") or e[0] == component]
@@ -227,7 +290,7 @@ def app_env(ctx, app_id, fmt, component):
 @click.pass_context
 def app_domains(ctx, app_id):
     """List the custom domains an app claims."""
-    spec = _fetch_app(client_from_ctx(ctx), app_id).get("spec", {})
+    spec = _fetch_app(reader_from_ctx(ctx), app_id).get("spec", {})
     domains = spec.get("domains") or []
     if not domains:
         click.echo("No custom domains (the app is reachable at its default ingress only).")
@@ -245,7 +308,7 @@ def find_domain(ctx, domain):
     Use when a DNS delete fails with *"Record is managed by an App on this
     account"* and you need to know which app to release it from.
     """
-    client = client_from_ctx(ctx)
+    client = reader_from_ctx(ctx)
     hits = []
     for app in client.paginate("/apps", "apps"):
         spec = app.get("spec") or {}
@@ -284,7 +347,7 @@ def release_domain(ctx, app_id, domain, backup, yes):
     remains a usable rollback target. Pass ``--backup`` to save the original
     spec; restoring it re-attaches the domain.
     """
-    client = client_from_ctx(ctx)
+    client = reader_from_ctx(ctx)
     spec = _fetch_app(client, app_id).get("spec", {})
     before = spec.get("domains") or []
 
@@ -342,7 +405,8 @@ def delete_app(ctx, app_id, backup, expect_name, yes):
     the app out from under an attached domain leaves records DigitalOcean still
     believes it manages. Pass ``--yes`` only in automation you trust.
     """
-    app = _fetch_app(client_from_ctx(ctx), app_id)
+    client = reader_from_ctx(ctx)
+    app = _fetch_app(client, app_id)
     spec = app.get("spec", {})
     name = spec.get("name", "?")
     domains = [d.get("domain") for d in (spec.get("domains") or [])]
@@ -377,6 +441,38 @@ def delete_app(ctx, app_id, backup, expect_name, yes):
             click.echo("WARNING: no --backup given. This spec will not be recoverable.")
         click.confirm(f"Permanently delete app {name} ({app_id})?", abort=True)
 
-    client_from_ctx(ctx).delete(f"/apps/{app_id}")
+    client.delete(f"/apps/{app_id}")
     click.echo(f"Deleted {name} ({app_id}).")
 
+
+
+@apps_group.command("restore-spec")
+@click.argument("app_id")
+@click.option("--file", "spec_file", required=True, type=click.Path(exists=True, dir_okay=False),
+              help="A spec saved by `release-domain --backup` / `delete --backup` / `spec -o`.")
+@click.option("--yes", is_flag=True, help="Skip the confirmation prompt.")
+@click.pass_context
+def restore_spec(ctx, app_id, spec_file, yes):
+    """Put a saved spec back on an app — the rollback of `release-domain` (re-attaches its domains).
+
+    Through operations.do (a key with ``apps`` / ``apps:write``). Refuses a spec whose ``name`` is not
+    the app's, so a backup of one app cannot be pushed onto another.
+    """
+    spec = json.loads(Path(spec_file).read_text(encoding="utf-8"))
+    if "spec" in spec and isinstance(spec["spec"], dict):
+        spec = spec["spec"]
+    client = reader_from_ctx(ctx)
+    current = _fetch_app(client, app_id).get("spec", {})
+    if current.get("name") and spec.get("name") != current.get("name"):
+        raise click.ClickException(f"{spec_file} is the spec of {spec.get('name')!r}, but app {app_id} is "
+                                   f"{current.get('name')!r} — refusing.")
+    now = [d.get("domain") for d in current.get("domains") or []]
+    then = [d.get("domain") for d in spec.get("domains") or []]
+    click.echo(f"domains: {now or '(none)'} -> {then or '(none)'}")
+    if ctx.obj.get("dry_run"):
+        click.echo("[dry-run] would PUT the saved spec")
+        return
+    if not yes:
+        click.confirm(f"Restore {spec_file} onto app {app_id}?", abort=True)
+    client.put(f"/apps/{app_id}", {"spec": spec})
+    click.echo("Restored. DigitalOcean re-creates the domain's records itself (asynchronously).")

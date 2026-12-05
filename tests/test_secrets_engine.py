@@ -309,3 +309,26 @@ def test_verify_fails_while_any_container_still_holds_the_old_value(tmp_path):
     deps = engine.Deps({}, None, None, ssh.factory, None, lambda url: 200)
     with pytest.raises(RotationError, match="still the OLD value"):
         engine._verify(tmp_path / "rc", _suite_section(), _suite_journal(), deps, settle_s=0)
+
+
+def test_recreating_the_holders_interpolates_from_the_deploy_env_file(world):
+    """2026-12-05: without --env-file, a suite container's `NEXTAUTH_SECRET: ${NEXTAUTH_SECRET_CORE}` came
+    up empty and the suite's site answered 500. The recreate must interpolate from the deploy's env file."""
+    deps = world.deps()
+    deps.config = {**deps.config, "DEPLOY_PATH": "/opt/myapp", "ENV_FILE": ".env.ocean"}
+    engine.rotate(world.rc_path, _section(world, "NEXTAUTH_SECRET"), "production", deps)
+    assert world.recreated and "--env-file /opt/myapp/.env.ocean" in world.recreated[0], world.recreated
+
+
+def test_deploy_env_file_paths():
+    assert engine._deploy_env_file({"DEPLOY_PATH": "/opt/x/", "ENV_FILE": ".env.do"}) == "/opt/x/.env.do"
+    assert engine._deploy_env_file({"DEPLOY_PATH": "/opt/x"}) == "/opt/x/.env"
+    assert engine._deploy_env_file({"ENV_FILE": "/abs/.env"}) is None
+
+
+def test_smtp_login_is_tested_from_a_container_with_the_plain_name():
+    """A suite container that carries only EMAIL_SERVER_PASSWORD_<APP> has no EMAIL_SERVER_HOST: the login
+    test must run where the plain name is (2026-12-05: KeyError in a cron that only passed the keys through)."""
+    import inspect
+    src = inspect.getsource(engine._verify)
+    assert "plain_holders" in src and 'var in ("SMTP_PASSWORD", "EMAIL_SERVER_PASSWORD")' in src

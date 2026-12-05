@@ -1,6 +1,78 @@
 # Changelog
 
 
+## 0.58.0 (2026-12-05)
+
+### Added
+- **Shared hosts.** `operationsdo host create | apply | tenant add | tenant rm | status | break-glass`:
+  one droplet owned by a suite client, several repos deploying onto it with their own rc, CI and
+  compose project. `host apply` reconciles one standard profile (docker, swap, daemon log rotation +
+  live-restore, unattended security updates without auto-reboot, keys-only sshd, fail2ban, ufw
+  reconciled, `authorized_keys` = `ops-host` + `ops-breakglass` + one `ops-tenant:<slug>` line each,
+  a read-only edge Caddy importing `/etc/caddy/sites/*.caddy`, `/etc/ops/host.json`); diff by
+  default, `--yes` applies. The break-glass private key is written only to `--out`.
+- **Tenant mode** (rc `HOST=<host>`, or the box's `/etc/ops/host.json`): deploys lock the host, log in
+  to the registry with their own `DOCKER_CONFIG`, prune only their own image tags (never volumes),
+  install their `EDGE_SITE` with `caddy validate` + restore on failure, skip the all-container sweep;
+  harden / setup-key / ssh-password / block-ip / full cleanup / `scan --kill` are refused;
+  `rotate-key` swaps only the tenant's own line.
+- `do apps` reads AND `release-domain` / `delete` / new `restore-spec` go through operations.do
+  (keys with `apps` / `apps:read` / `apps:write`): no DigitalOcean token in the CLI.
+
+### Fixed
+- `DROPLET_SSH_KEY_B64` / `_PATH`, `HOST`, `EDGE_SITE` never reach a droplet env file.
+
+Fixes found putting the first shared host into service:
+- `host apply`: apt steps wait for the dpkg lock (a fresh droplet's boot-time apt held it).
+- `deploy`: a tenant's image pull now uses its own `DOCKER_CONFIG` (the export was trapped in a subshell,
+  so every tenant pull was "access forbidden").
+- `deploy`: clone, fetch and pull retry for up to a minute while a just-minted deploy token propagates;
+  a failed `git fetch` now stops the deploy instead of resetting to the old ref and shipping stale code.
+- `do dns`: works with no rc in the directory (takes the `admin token` key instead of crashing).
+
+## 0.57.0 (2026-12-05)
+
+### Added
+- `operationsdo gitlab runner attach MACHINE_ID [--group G] [--scope group|project] [--name N]`:
+  register an EXISTING operations.do runner machine for another GitLab group or project, so one box
+  serves three GitLab groups. Run it with an rc of a client inside the target
+  group. operations.do creates the runner in GitLab and registers it on the box with the SSH key it
+  holds; the runner token never reaches the CLI. Idempotent. Needs operations.do with
+  `POST /gitlab/clients/<client>/runners/attach` and operationsdo-sdk-python 0.9.0.
+## 0.56.5 (2026-12-05)
+
+### Fixed
+- `secrets rotate` (smtp2go): the SMTP login test runs in a container that carries the password under the
+  plain `SMTP_PASSWORD` / `EMAIL_SERVER_PASSWORD` name with its host and user. A suite passes every app's
+  suffixed keys into every container, and the first holder alphabetically (a cron) had only
+  `EMAIL_SERVER_PASSWORD_<APP>`: KeyError, and the rotation stopped after deploying.
+
+## 0.56.4 (2026-12-05)
+
+### Fixed
+- `secrets rotate` / `resume`: recreating the containers that hold a rotated key now interpolates from the
+  deploy's env file (`--env-file <DEPLOY_PATH>/<ENV_FILE>`, `IMAGE_TAG=latest`), exactly as the rollout does.
+  Without it, every `${X_APP}` mapping in a suite compose came up EMPTY in the recreated services: a
+  NEXTAUTH_SECRET rotation on a suite left its frontend and backend with no secret (500 for
+  10 minutes until a CI redeploy). Test: the recreate command carries the env file.
+
+## 0.56.3 (2026-12-05)
+
+- **preflight: works on a hardened droplet with a client-scoped key.** The SSH check now uses the deploy's own
+  SSH connection (key auth from `DROPLET_SSH_KEY_PATH`/`_B64`) instead of a password-only probe that a
+  key-only droplet refuses; the `/sdk/health` and `/sdk/deploy/status` checks skip a 403 when the rc is
+  client-scoped (`OPERATIONS_CLIENT_ID`), since those account routes are out of a client key's scope by design.
+  Before this, every client-scoped CI deploy needed `--skip-preflight` (an app). Tests:
+  `tests/test_preflight_hardened_client.py`.
+
+## 0.56.2 — 2026-12-05
+
+### Fixed
+- Preflight's "DNS authoritative" check uses the same DNS client as the `dns` commands: an rc with
+  `OPERATIONS_CLIENT_ID` reads records through the per-client route (`/sdk/dns/clients/<client>/…`, the key's
+  `client:<slug>:dns:<name>:read` grant) instead of the account route. A client-scoped key got 403
+  "Insufficient scope", so app CIs ran `deploy --skip-preflight` (an app).
+
 ## 0.56.1 — 2026-12-04
 
 ### Fixed

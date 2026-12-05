@@ -15,6 +15,8 @@ import re
 from pathlib import Path
 
 import click
+
+from operations import tenancy
 import paramiko
 
 from operations.config import find_config
@@ -65,11 +67,16 @@ def _generate_key(key_path: Path, comment: str) -> paramiko.PKey:
 def _upsert_rc_section(rc_path: Path, target: str, updates: dict) -> None:
     """Insert-or-replace ``KEY=VALUE`` pairs inside the ``[target]`` section of the rc, preserving
     comments, order, and the TOML-style ``[[nested]]`` blocks (which configparser can't round-trip)."""
-    lines = rc_path.read_text().splitlines()
+    rc_path.write_text(upsert_rc_text(rc_path.read_text(), target, updates, where=str(rc_path)))
+
+
+def upsert_rc_text(text: str, target: str, updates: dict, *, where: str = "the rc") -> str:
+    """:func:`_upsert_rc_section` on rc text (an rc held in memory)."""
+    lines = text.splitlines()
     header = f"[{target}]"
     start = next((i for i, ln in enumerate(lines) if ln.strip() == header), None)
     if start is None:
-        raise click.ClickException(f"Section [{target}] not found in {rc_path}")
+        raise click.ClickException(f"Section [{target}] not found in {where}")
     # Section runs until the next top-level `[section]` (single bracket), not `[[nested]]`.
     end = len(lines)
     for i in range(start + 1, len(lines)):
@@ -86,7 +93,7 @@ def _upsert_rc_section(rc_path: Path, target: str, updates: dict) -> None:
     if remaining:
         ins = [f"{k}={v}" for k, v in remaining.items()]
         lines[start + 1 : start + 1] = ins
-    rc_path.write_text("\n".join(lines) + "\n")
+    return "\n".join(lines) + "\n"
 
 
 def run(ctx, key_path: str | None = None, regenerate: bool = False) -> None:
@@ -96,6 +103,7 @@ def run(ctx, key_path: str | None = None, regenerate: bool = False) -> None:
     for k in SSH_KEYS:
         if not config.get(k):
             raise click.ClickException(f"Missing required config key: {k}")
+    tenancy.refuse_host_owned("setup-key", config)
     dry_run = ctx.obj["dry_run"]
     target = ctx.obj.get("target", "production")
     rc_path = Path(find_config(ctx.obj.get("config_path"), target))
@@ -133,6 +141,7 @@ def run(ctx, key_path: str | None = None, regenerate: bool = False) -> None:
     with SSHConnection(host=config["DROPLET_IP"], user=config["DROPLET_USER"],
                        password=config.get("DROPLET_PASSWORD", ""),
                        pkey=load_private_key(config), verbose=ctx.obj["verbose"]) as ssh:
+        tenancy.refuse_host_owned("setup-key", config, ssh)
         rc_code, out, err = ssh.run(install, stream=False)
     if "installed" not in out:
         raise click.ClickException(f"Failed to install pubkey: {err or out}")

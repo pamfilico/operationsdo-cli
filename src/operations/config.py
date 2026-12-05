@@ -41,6 +41,15 @@ LOCAL_ONLY_KEYS = {
     "DROPLET_IP",
     "DROPLET_USER",
     "DROPLET_PASSWORD",
+    # The SSH deploy key travels in the rc so CI can reach the box. It is a key to the whole host
+    # (root), so it must never land in a container's env file.
+    "DROPLET_SSH_KEY_B64",
+    "DROPLET_SSH_KEY_PATH",
+    "DROPLET_SSH_KEY",
+    # Shared hosts (operations/tenancy.py): which host, the edge site file, the lock wait.
+    "HOST",
+    "EDGE_SITE",
+    "OPS_LOCK_WAIT",
     # Which apt repository `operationsdo setup` should install Docker from. Describes
     # the HOST, not the app, so it must never reach the droplet's env file.
     "DROPLET_OS",
@@ -93,9 +102,11 @@ def load_config(path: Path, target: str = "production") -> dict[str, str]:
     """
     if not path.exists():
         raise click.UsageError(f"Config file not found: {path}")
+    return parse_config_text(path.read_text(), target)
 
-    raw = path.read_text()
 
+def parse_config_text(raw: str, target: str = "production") -> dict[str, str]:
+    """:func:`load_config` for rc text held in memory (an rc pulled from operations.do)."""
     # Detect bare KEY=VALUE (no section headers) — prepend [DEFAULT]
     has_sections = any(
         line.strip().startswith("[") for line in raw.splitlines() if line.strip()

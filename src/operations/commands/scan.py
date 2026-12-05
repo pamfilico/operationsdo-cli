@@ -51,6 +51,8 @@ import re
 
 import click
 
+from operations import tenancy
+
 from operations.config import validate
 from operations.ssh import SSHConnection, load_private_key
 
@@ -526,6 +528,8 @@ def run(ctx, checks: list[str], kill: bool = False, as_json: bool = False,
         password=config.get("DROPLET_PASSWORD", ""), pkey=load_private_key(config),
         verbose=ctx.obj["verbose"],
     ) as conn:
+        if kill:
+            tenancy.refuse_host_owned("scan --kill", config, conn)
         res = analyze(collect(conn, selected), selected)
         actions = []
         if forensics and (res.get("procs") or res.get("conns")):

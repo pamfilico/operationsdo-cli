@@ -4,7 +4,7 @@ import shlex
 
 import click
 
-from operations import gitlab_access
+from operations import gitlab_access, tenancy
 
 #: GitLab access comes from gitlab_access: the rc's GITLAB_TOKEN, or a `droplet` deploy
 #: token (read_registry + read_repository) that operations.do mints and rotates.
@@ -23,8 +23,13 @@ def run(ssh, config, **kwargs):
 
     how = "operations.do deploy token" if cred.via_ops else "rc GITLAB_TOKEN"
     click.echo(f"Logging into registry.gitlab.com as {user} ({how})...")
+    # A tenant of a shared host logs in to its OWN docker config (<DEPLOY_PATH>/.docker): the
+    # default /root/.docker/config.json is one file for the whole box, last login wins.
+    docker_env = tenancy.docker_env(config)
+    if docker_env:
+        ssh.run(f"install -d -m 700 {tenancy.docker_config_dir(config)}", stream=False)
     exit_code, _, _ = ssh.run(
-        f"printf '%s' {shlex.quote(cred.password)} | docker login registry.gitlab.com "
+        f"printf '%s' {shlex.quote(cred.password)} | {docker_env}docker login registry.gitlab.com "
         f"-u {shlex.quote(user)} --password-stdin",
         stream=True,
     )

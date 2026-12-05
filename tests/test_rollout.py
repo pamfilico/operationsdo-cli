@@ -338,3 +338,37 @@ def test_deploy_without_rollout_still_tears_down(monkeypatch):
     deploy_mod.run(ssh, PIPELINE_CONFIG, registry_mode=True, rollout_mode=False)
 
     assert any(" down" in c for c in ssh.commands)
+
+
+def test_pull_retries_a_freshly_minted_token():
+    from operations.commands import rollout, sync
+    cmds = []
+
+    class FakeSSH:
+        def run(self, cmd, stream=True):
+            cmds.append(cmd)
+            return 0, "", ""
+
+    rollout.pull_images_sequentially(FakeSSH(), {"DEPLOY_PATH": "/opt/x"}, "t", timeout_s=60)
+    assert f"[ $n -ge {sync.CRED_RETRIES} ] && exit 1" in cmds[0]
+
+
+def test_sync_retried_shape():
+    from operations.commands import sync
+    c = sync.retried("git fetch --all", tries=3, sleep=1)
+    assert c.startswith("n=0; until git fetch --all; do") and "[ $n -ge 3 ] && exit 1" in c
+
+
+def test_tenant_pull_loop_gets_docker_config_outside_the_subshell():
+    from operations.commands import rollout
+    cmds = []
+
+    class FakeSSH:
+        def run(self, cmd, stream=True):
+            cmds.append(cmd)
+            return 0, "", ""
+
+    cfg = {"DEPLOY_PATH": "/opt/site", "HOST": "h"}
+    rollout.pull_images_sequentially(FakeSSH(), cfg, "t", timeout_s=60)
+    head = cmds[0].split("imgs=$(", 1)[0]
+    assert "export DOCKER_CONFIG=/opt/site/.docker;" in head

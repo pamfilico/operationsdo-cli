@@ -28,7 +28,7 @@ OPERATIONS_API_URL=http://localhost:7010
 
 COMMANDS = {"status", "install", "register", "use", "remove", "configure", "reclaim", "cache",
             "setup", "machines", "spawn", "settings", "apply", "resize", "sizes", "rm-machine",
-            "list", "pause", "resume", "rm"}
+            "list", "pause", "resume", "rm", "attach"}
 
 
 @pytest.fixture
@@ -109,6 +109,9 @@ class _FakeApi(FakeApiSdk):
 
     def post(self, path, body=None, **kw):
         self.calls.append(("POST", path, body))
+        if path.endswith("/runners/attach"):
+            return {"attached": True, "name": "box-group-b", "runner_id": 9,
+                    "runner_type": "group_type"}
         if path.endswith("/configure"):
             return self._m(status="ready", summary="configured 1 runner block(s)")
         return self._m(status="resizing" if path.endswith("/resize") else "spawning")
@@ -187,3 +190,11 @@ def test_pause_resume_and_rm_a_runner_record(rc, ops_api):
     assert ("POST", "/gitlab/clients/widgets/runners/7/resume", None) in ops_api.calls
     assert ("DELETE", "/gitlab/clients/widgets/runners/7", None) in ops_api.calls
     assert "Deleted runner 7" in result.output
+
+
+def test_attach_registers_a_machine_for_the_rc_clients_group(rc, ops_api):
+    result = _run(rc, "attach", "m-1", "--group", "group-b")
+    assert result.exit_code == 0, result.output
+    assert ("POST", "/gitlab/clients/widgets/runners/attach",
+            {"machine_id": "m-1", "scope": "group", "group": "group-b"}) in ops_api.calls
+    assert "Registered box-group-b" in result.output and "runner 9" in result.output

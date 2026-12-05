@@ -496,6 +496,32 @@ def runner_rm(ctx, runner_id, yes):
     click.echo(f"Deleted runner {runner_id}")
 
 
+@runner_group.command("attach")
+@click.argument("machine_id")
+@click.option("--group", default=None,
+              help="GitLab group the box should also serve (default: this project's top group).")
+@click.option("--scope", type=click.Choice(["group", "project"]), default="group", show_default=True)
+@click.option("--name", default=None, help="Registration name (default: <machine>-<group>).")
+@click.pass_context
+def runner_attach(ctx, machine_id, group, scope, name):
+    """Register an EXISTING runner machine for this rc's project or one of its groups.
+
+    One box can serve several GitLab groups (pamfilico, group-b, operationsdo): run this with
+    an rc of a client that lives in the group. operations.do holds the box's SSH key, creates the
+    runner in GitLab and registers it on the box; the token never leaves operations.do.
+    Idempotent: a box that already has that registration is left alone.
+
+      operationsdo -c <an app rc in group-b> gitlab runner attach <machine id> --group group-b
+    """
+    api, base = _machines_api(ctx)
+    out = api.sdk.gitlab.runners.attach(machine_id, scope=scope, group=group, name=name) or {}
+    if out.get("attached"):
+        click.echo(f"Registered {out.get('name')} on machine {machine_id} "
+                   f"(GitLab runner {out.get('runner_id')}, {out.get('runner_type')})")
+    else:
+        click.echo(f"{out.get('name')} is already registered on machine {machine_id} — nothing to do")
+
+
 # now / logs / jobs / stats / job — watching CI without polling GitLab (gitlab_monitor.py)
 from operations.commands.gitlab_monitor import RUNNER_COMMANDS  # noqa: E402
 

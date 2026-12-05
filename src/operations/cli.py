@@ -5,6 +5,8 @@ from pathlib import Path
 
 import click
 
+from operations import tenancy
+
 from operations import gitlab_access
 from operations.config import find_config, load_config, load_deployment_description, load_images, validate
 from operations.deploy_timing import init as init_timing, phase as timing_phase
@@ -28,6 +30,7 @@ from operations.commands.queue import queue_group
 from operations.commands.spaces import spaces_group
 from operations.commands.crypto_keys import crypto_group
 from operations.commands.client_sync import client_group
+from operations.commands.host import host_group
 from operations.commands.gitlab import gitlab_group
 from operations.commands.smtp2go import smtp2go_group
 from operations.commands.digitalocean import digitalocean_group
@@ -115,6 +118,7 @@ cli.add_command(spaces_group)
 cli.add_command(crypto_group)
 # Keep an app's rc and its operations.do client in step, both directions.
 cli.add_command(client_group)
+cli.add_command(host_group)
 # GitLab through operations.do: the token lives there, not in this rc.
 cli.add_command(gitlab_group)
 cli.add_command(smtp2go_group)
@@ -169,8 +173,10 @@ def cmd_ssh_password(ctx, state):
     """
     config = _require_config(ctx)
     validate(config, SSH_KEYS)
+    tenancy.refuse_host_owned("ssh-password", config)
     val = "yes" if state == "on" else "no"
     with _open_ssh(config, ctx.obj["dry_run"], ctx.obj["verbose"]) as ssh:
+        tenancy.refuse_host_owned("ssh-password", config, ssh)
         if state == "off" and not ctx.obj["dry_run"]:
             _, out, _ = ssh.run(
                 "test -s /root/.ssh/authorized_keys && echo has_keys || echo no_keys", stream=False

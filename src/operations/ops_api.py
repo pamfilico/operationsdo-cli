@@ -7,6 +7,8 @@ operations.do key and the client it belongs to.
 
 from __future__ import annotations
 
+import os
+
 import functools
 from urllib.parse import quote
 
@@ -139,7 +141,8 @@ def announce(base: str) -> None:
 
 def api_for(config: dict, token: str | None = None, api_url: str | None = None, *,
             account: bool = False, quiet: bool = False) -> Api:
-    """An ``Api`` for this rc: ``--token`` first, else the rc's operations.do key."""
+    """An ``Api`` for this rc: ``--token`` first, else the rc's operations.do key, else the
+    temporary key ``operationsdo admin token`` put in OPERATIONS_ADMIN_TOKEN."""
     base = api_base(config, api_url)
     if not quiet:
         announce(base)
@@ -149,6 +152,10 @@ def api_for(config: dict, token: str | None = None, api_url: str | None = None, 
             if (config.get(key) or "").strip():
                 chosen = config[key].strip()
                 break
+    if not chosen:
+        # `operationsdo admin token -- operationsdo …` hands its short-lived `*` key over in the
+        # environment; an rc key, when there is one, still wins.
+        chosen = (os.environ.get("OPERATIONS_ADMIN_TOKEN") or "").strip() or None
     if not chosen:
         need = "gitlab:write (OPERATIONS_GITLAB_API_KEY)" if account else "OPERATIONS_API_KEY"
         raise click.ClickException(f"No operations.do credential — put {need} in the rc, "

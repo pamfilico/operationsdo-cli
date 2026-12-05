@@ -20,6 +20,7 @@ and assembles one file.
 
 from __future__ import annotations
 
+import os
 import json
 import re
 from datetime import datetime, timezone
@@ -64,7 +65,9 @@ def _api_base(config: dict) -> str:
 
 
 def _headers(config: dict, token: str | None) -> dict:
-    token = token or config.get("OPERATIONS_API_KEY") or config.get("SAAS_TOKEN")
+    # rc key first; else the short-lived key `operationsdo admin token -- …` put in the environment
+    token = (token or config.get("OPERATIONS_API_KEY") or config.get("SAAS_TOKEN")
+             or (os.environ.get("OPERATIONS_ADMIN_TOKEN") or "").strip() or None)
     if not token:
         raise click.ClickException(
             "No operations.do credential. Put OPERATIONS_API_KEY in the rc "

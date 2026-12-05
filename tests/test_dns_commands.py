@@ -144,3 +144,14 @@ def test_no_operations_key_is_an_error_not_a_digitalocean_call(tmp_path, recorde
     result = run(rc, "list-records", "--domain", "example.com")
     assert result.exit_code == 1
     assert "No OPERATIONS_API_KEY" in result.output
+
+
+def test_dns_with_no_rc_uses_the_admin_token(monkeypatch):
+    from operations.commands import dns as dns_cmd
+    monkeypatch.setenv("OPERATIONS_ADMIN_TOKEN", "ops_admin_tmp")
+    client = dns_cmd._DnsClient(None)
+    assert client.mode == "account"
+    monkeypatch.delenv("OPERATIONS_ADMIN_TOKEN")
+    import click, pytest
+    with pytest.raises(click.ClickException, match="OPERATIONS_API_KEY"):
+        dns_cmd._DnsClient(None)

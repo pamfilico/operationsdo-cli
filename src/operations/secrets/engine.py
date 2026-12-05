@@ -233,6 +233,16 @@ def _holds(fps: dict[str, str], j: Journal, wanted: set[str]) -> list[str]:
     return [v for v, d in fps.items() if d != empty and (v in j.keys or d in wanted)]
 
 
+def _deploy_env_file(config: dict) -> str | None:
+    """The env file the deploy wrote and interpolates from: ``<DEPLOY_PATH>/<ENV_FILE>`` (absolute, since
+    the recreate runs from the compose file's own folder)."""
+    deploy_path = (config.get("DEPLOY_PATH") or "").rstrip("/")
+    name = config.get("ENV_FILE") or ".env"
+    if not deploy_path:
+        return None
+    return name if name.startswith("/") else f"{deploy_path}/{name}"
+
+
 def _recreate_holders(j: Journal, deps: Deps) -> None:
     """Recreate every compose service whose container carries a rotated key. A rollout recreates
     only what changed IMAGE; compose does not count a changed env file, so a rotated value would
@@ -255,10 +265,15 @@ def _recreate_holders(j: Journal, deps: Deps) -> None:
                 raise RotationError(f"{name} carries {', '.join(j.keys)} but is not a compose service")
             project, workdir, files, service = parts
             groups.setdefault((project, workdir, files), set()).add(service)
+        # The deploy's own env file, exactly as the rollout passes it (rollout.compose_up_wait): without
+        # it, compose resolves every `${X_APP}` mapping in the recreated services from nothing, and a suite
+        # container's NEXTAUTH_SECRET / DB URI / ... came up EMPTY (a suite's site answered 500 for 10 min, 2026-12-05).
+        env_file = _deploy_env_file(deps.config)
+        env_flag = f"--env-file {env_file} " if env_file else ""
         for (project, workdir, files), services in groups.items():
             flags = " ".join(f"-f {f}" for f in files.split(","))
-            code, _, err = ssh.run(f"cd {workdir} && docker compose -p {project} {flags} up -d --no-deps "
-                                   f"--force-recreate {' '.join(sorted(services))}", stream=False)
+            code, _, err = ssh.run(f"cd {workdir} && IMAGE_TAG=latest docker compose -p {project} {env_flag}{flags} "
+                                   f"up -d --no-deps --force-recreate {' '.join(sorted(services))}", stream=False)
             if code != 0:
                 raise RotationError(f"recreating {', '.join(sorted(services))} failed: {err.strip()[-200:]}")
             _say(f"recreated {', '.join(sorted(services))} so they read the new value")
@@ -272,6 +287,7 @@ def _verify(rc_path: Path, section: Section, j: Journal, deps: Deps, settle_s: i
         _, names, _ = ssh.run("docker ps --format '{{.Names}}'", stream=False)
         containers = [n.strip() for n in names.splitlines() if n.strip()]
         holders = []
+        plain_holders = []   # containers that carry it under the plain name an SMTP client reads
         for name in containers:
             fps = _env_fps(ssh, name)
             for var in _holds(fps, j, {f for f in (j.fp_old, j.fp_new) if f}):
@@ -280,12 +296,20 @@ def _verify(rc_path: Path, section: Section, j: Journal, deps: Deps, settle_s: i
                                         + (" (still the OLD value)" if fps[var] == j.fp_old else ""))
                 carried += 1
                 holders.append(name)
+                if var in ("SMTP_PASSWORD", "EMAIL_SERVER_PASSWORD"):
+                    plain_holders.append(name)
         if not carried:
             raise RotationError(f"no running container carries {', '.join(j.keys)}")
         _say(f"{carried} container value(s) hold fp {j.fp_new}: {', '.join(sorted(set(holders)))}")
 
         if section.method == "smtp2go":
-            holder = sorted(set(holders))[0]
+            # Log in from a container that carries the PLAIN name with its host and user: a suite
+            # passes every app's suffixed keys into every container, and one carrying only
+            # EMAIL_SERVER_PASSWORD_<APP> has no EMAIL_SERVER_HOST (KeyError, 2026-12-03 and 2026-12-05).
+            if not plain_holders:
+                raise RotationError("no running container carries the password as SMTP_PASSWORD or "
+                                    "EMAIL_SERVER_PASSWORD: nothing to test the login from")
+            holder = sorted(set(plain_holders))[0]
             code, out, err = ssh.run(
                 f"docker exec {holder} python -c \"import os,smtplib; s=smtplib.SMTP(os.environ.get('SMTP_HOST') or "
                 f"os.environ['EMAIL_SERVER_HOST'], int(os.environ.get('SMTP_PORT') or os.environ['EMAIL_SERVER_PORT']), "
