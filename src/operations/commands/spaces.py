@@ -1048,3 +1048,63 @@ def cdn_ensure(ctx, bucket, domain, region, ttl, wait_seconds, dry_run, api_url,
     if data.get("status") == "pending_certificate":
         _say(click.style(f"!  {data.get('problem')}", fg="yellow"))
         ctx.exit(1)
+
+
+@spaces_group.command("client")
+@click.argument("client")
+@click.option("--create", "bucket", default=None,
+              help="Create this bucket for CLIENT (find-or-create) with a key scoped to it.")
+@click.option("--region", default="fra1", show_default=True, type=click.Choice(REGIONS))
+@click.option("--rc", "rc_path", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="With --create: write bucket, region, endpoint and the NEW key into this rc "
+                   "(the secret is never printed).")
+@click.option("--section", default="DEFAULT", show_default=True, help="rc section to write into.")
+@click.option("--suffix", default="_CORE", show_default=True,
+              help="Key-name suffix: SPACES_BUCKET<suffix>, SPACES_ACCESS_KEY<suffix>, …")
+@click.option("--replace-key", is_flag=True, help="With --create: the bucket already has a key — mint a new one "
+              "and revoke the old (whoever holds the old key loses access).")
+@click.option("--token", default=None, help="operations.do key (default: the rc's, else the admin token).")
+@click.pass_context
+def client_spaces(ctx, client, bucket, region, rc_path, section, suffix, replace_key, token):
+    """CLIENT's buckets and scoped keys THROUGH operations.do (no DigitalOcean token here).
+
+    With --create: find-or-create the bucket and mint one key scoped to it. The secret exists only in
+    operations.do's answer; with --rc it goes straight into the rc, otherwise it is not shown at all.
+    """
+    from operations.ops_api import api_for
+    api = api_for(ctx.obj.get("config") or {}, token=token)
+    spaces = api.sdk.do.spaces
+    if not bucket:
+        data = spaces.buckets(client=client) or {}
+        click.echo(f"{data.get('client', client)}: buckets {', '.join(data.get('buckets') or []) or '(none)'}")
+        for k in data.get("keys") or []:
+            grants = ", ".join(f"{g.get('bucket')}:{g.get('permission')}" for g in k.get("grants") or [])
+            click.echo(f"  key {k.get('access_key') or k.get('name')}  {k.get('name') or ''}  {grants}")
+        return
+    if rc_path is None:
+        raise click.ClickException("--create needs --rc: the new secret is shown once and goes into the rc")
+    # Check the rc can take the key BEFORE asking for one: the secret exists only in this one answer, so a
+    # write that fails afterwards (no file, no [section]) loses it and the next run needs --replace-key.
+    from operations.commands.setup_key import upsert_rc_text
+    if not rc_path.is_file():
+        raise click.ClickException(f"{rc_path} does not exist (create it with a [{section}] section first)")
+    upsert_rc_text(rc_path.read_text(), section, {f"SPACES_ACCESS_KEY{suffix}": "check"}, where=str(rc_path))
+    data = spaces.create_bucket({"bucket": bucket, "region": region, "replace_keys": replace_key},
+                                client=client) or {}
+    if data.get("conflict"):
+        raise click.ClickException(f"{data['conflict']} — keep using that key, or --replace-key")
+    access, secret = data.get("access_key"), data.get("secret_key")
+    if not access or not secret:
+        raise click.ClickException(f"operations.do returned no key for {bucket}: {sorted(data)}")
+    text = rc_path.read_text()
+    text = upsert_rc_text(text, section, {
+        f"SPACES_BUCKET{suffix}": data.get("bucket") or bucket,
+        f"SPACES_REGION{suffix}": region,
+        f"SPACES_ENDPOINT{suffix}": f"https://{region}.digitaloceanspaces.com",
+        f"SPACES_ACCESS_KEY{suffix}": access,
+        f"SPACES_SECRET_KEY{suffix}": secret,
+    }, where=str(rc_path))
+    rc_path.write_text(text)
+    rc_path.chmod(0o600)
+    click.echo(click.style("✓ ", fg="green") + f"{client}: bucket {data.get('bucket') or bucket} ({region}), "
+               f"key {access} → [{section}] of {rc_path} (secret not shown)")

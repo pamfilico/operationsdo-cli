@@ -111,3 +111,48 @@ def test_fingerprint_matches_ssh_keygen_format():
     _, pub = tenancy.new_keypair("c")
     fp = host_mod.fingerprint(pub)
     assert fp.startswith("SHA256:") and "=" not in fp and len(fp) == 50
+
+
+def test_host_resize_sequence(monkeypatch):
+    from types import SimpleNamespace
+    from click.testing import CliRunner
+    from operations.commands import host as H
+
+    calls, state = [], {"status": "active"}
+
+    class M:
+        def get(self, mid):
+            return {"status": state["status"], "size": "s-1vcpu-2gb"}
+        def sizes(self, region=None):
+            return [{"slug": "s-2vcpu-4gb", "monthly_usd": 24}]
+        def act(self, mid, action, **kw):
+            calls.append((action, kw))
+            if action == "power_off":
+                state["status"] = "off"
+            return {"action_id": len(calls)}
+        def wait_for_action(self, mid, aid, timeout=0):
+            return {"status": "completed"}
+        def wait_until_active(self, mid, timeout=0):
+            return {}
+
+    class SSH:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def run(self, cmd, stream=False):
+            return 0, ("2 3915" if "nproc" in cmd else ""), ""
+
+    saved = {}
+    rc = SimpleNamespace(text="[host]\nSIZE=s-1vcpu-2gb\n", save=lambda **kw: saved.setdefault("ok", True))
+    monkeypatch.setattr(H, "load_host", lambda *a, **k: rc)
+    monkeypatch.setattr(H, "_require_host", lambda h: {"DROPLET_ID": "7", "DROPLET_NAME": "b", "REGION": "fra1"})
+    monkeypatch.setattr(H, "api_for", lambda *a, **k: SimpleNamespace(sdk=SimpleNamespace(machines=M())))
+    monkeypatch.setattr(H, "_ssh", lambda *a, **k: SSH())
+    monkeypatch.setattr(H, "_wait_ssh", lambda *a, **k: None)
+    monkeypatch.setattr(H.time, "sleep", lambda s: None)
+    monkeypatch.setattr(H.time, "monotonic", iter(range(0, 10**6, 100)).__next__)
+
+    res = CliRunner().invoke(H.host_group, ["resize", "pamfilico", "--size", "s-2vcpu-4gb", "--yes"])
+    assert res.exit_code == 0, res.output
+    assert [c[0] for c in calls] == ["power_off", "resize", "power_on"]
+    assert calls[1][1] == {"size": "s-2vcpu-4gb"}          # CPU/RAM only unless --disk
+    assert "SIZE=s-2vcpu-4gb" in rc.text and saved

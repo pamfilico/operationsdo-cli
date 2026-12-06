@@ -21,6 +21,7 @@ from operations.commands.health import health_group
 from operations.commands.api_droplets import api_droplets_group
 from operations.commands.droplets import droplet_group
 from operations.commands.do_snapshots import do_group
+import operations.commands.do_backups  # noqa: F401,E402 — registers `do backups`
 from operations.commands.apps import apps_group
 from operations.commands.databases import databases_group
 from operations.commands.redis import redis_group

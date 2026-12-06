@@ -436,6 +436,72 @@ def tenant_rm(ctx, name, slug, purge, yes, host_rc, token):
 
 
 # ── status / break-glass ─────────────────────────────────────────────────────
+@host_group.command("resize")
+@click.argument("name")
+@click.option("--size", required=True, help="New size slug, e.g. s-2vcpu-4gb.")
+@click.option("--disk", is_flag=True,
+              help="Also grow the disk. PERMANENT: the box can never be resized down again.")
+@click.option("--yes", is_flag=True, help="Skip the confirmation (the box powers off for ~1-2 min).")
+@_host_rc_opt
+@_token_opt
+@click.pass_context
+def resize(ctx, name, size, disk, yes, host_rc, token):
+    """Resize the host droplet: shutdown → resize → power on → every container back up.
+
+    EVERY tenant is offline while the box is off (~1-2 minutes). Through operations.do only.
+    CPU/RAM only by default, which keeps a later resize down possible.
+    """
+    h = load_host(ctx, name, host_rc, token)
+    cfg = _require_host(h)
+    machine_id = int(cfg.get("DROPLET_ID") or 0)
+    if not machine_id:
+        raise click.ClickException(f"host {name}: no DROPLET_ID in its rc")
+    api = api_for({}, token=token or (os.environ.get("OPERATIONS_ADMIN_TOKEN") or "").strip() or None)
+    machines = api.sdk.machines
+    current = (machines.get(machine_id) or {}).get("size") or cfg.get("SIZE") or "?"
+    current = current.get("slug") if isinstance(current, dict) else current
+    if current == size:
+        click.echo(f"host {name} is already {size}.")
+        return
+    price = next((s.get("monthly_usd") or s.get("price_monthly")
+                  for s in machines.sizes(region=cfg.get("REGION") or "fra1") if s.get("slug") == size), None)
+    if not yes:
+        click.confirm(f"Resize {cfg.get('DROPLET_NAME')} {current} → {size}"
+                      f"{f' (${price:.2f}/month)' if price else ''}{' AND GROW THE DISK (permanent)' if disk else ''}? "
+                      "Every tenant is offline while the box is off.", abort=True)
+
+    def run(action, **extra):
+        started = machines.act(machine_id, action, **extra)
+        if started.get("action_id"):
+            machines.wait_for_action(machine_id, started["action_id"], timeout=900)
+        click.echo(f"  {action} ✓")
+
+    with _ssh(cfg, ctx) as ssh:        # a clean stop first; power_off below is the fallback
+        ssh.run("sync; (sleep 2; shutdown -h now) >/dev/null 2>&1 &", stream=False)
+    off_by = time.monotonic() + 90
+    while time.monotonic() < off_by and (machines.get(machine_id) or {}).get("status") != "off":
+        time.sleep(5)
+    if (machines.get(machine_id) or {}).get("status") != "off":
+        run("power_off")
+    run("resize", size=size, **({"disk": True} if disk else {}))
+    run("power_on")
+    machines.wait_until_active(machine_id, timeout=600)
+    _wait_ssh(cfg, ctx)
+    with _ssh(cfg, ctx) as ssh:
+        # restart policies bring everything back; give them a moment, then report the stragglers
+        ssh.run("for i in $(seq 1 30); do docker ps -q >/dev/null 2>&1 && break; sleep 2; done", stream=False)
+        _, down, _ = ssh.run("sleep 15; docker ps -a --filter status=exited --filter status=created "
+                             "--format '{{.Names}}'", stream=False)
+        _, mem, _ = ssh.run("nproc; free -m | awk '/Mem:/{print $2}'", stream=False)
+    import re as _re
+    h.text = _re.sub(r"(?m)^SIZE=.*$", f"SIZE={size}", h.text)
+    h.save()
+    cpus, mib = ((mem or "").split() + ["?", "?"])[:2]
+    click.echo(click.style("✓ ", fg="green") + f"{name} is {size}: {cpus} vCPU, {mib} MiB")
+    if (down or "").strip():
+        click.echo(click.style("  not running: " + ", ".join(down.split()), fg="yellow"))
+
+
 @host_group.command("status")
 @click.argument("name")
 @_host_rc_opt

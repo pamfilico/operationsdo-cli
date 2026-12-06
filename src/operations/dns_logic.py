@@ -41,6 +41,26 @@ def parse_extra_subdomains(config: dict) -> list[str]:
     return seen
 
 
+def dns_zone(config: dict) -> str:
+    """The DigitalOcean zone the app's records live in: ``DNS_ZONE``, else ``ROOT_DOMAIN``.
+
+    A subdomain app (``ROOT_DOMAIN=shop.pamfili.co``) lives inside its parent zone
+    (``DNS_ZONE=pamfili.co``); its records are ``shop`` and ``api.shop`` there.
+    """
+    return (config.get("DNS_ZONE") or config.get("ROOT_DOMAIN") or "").strip().rstrip(".").lower()
+
+
+def _zone_label(root_domain: str, zone: str, label: str) -> str:
+    """``label`` relative to ROOT_DOMAIN ("@", "api", …) → the record name inside ``zone``."""
+    root, zone = root_domain.rstrip(".").lower(), zone.rstrip(".").lower()
+    if not zone or root == zone:
+        return label
+    if not root.endswith("." + zone):
+        raise ValueError(f"ROOT_DOMAIN {root_domain} is not inside DNS_ZONE {zone}")
+    sub = root[: -len(zone) - 1]
+    return sub if label == "@" else f"{label}.{sub}"
+
+
 def expected_caddy_a_records(config: dict) -> list[ExpectedRecord]:
     """Derive required A records from ROOT_DOMAIN, DROPLET_IP, ROUTING_MODE.
 
@@ -51,14 +71,15 @@ def expected_caddy_a_records(config: dict) -> list[ExpectedRecord]:
     if not root_domain or not droplet_ip:
         return []
 
+    zone = dns_zone(config)
     routing_mode = config.get("ROUTING_MODE", "subdomain").lower()
     records = [
-        ExpectedRecord("A", "@", droplet_ip, root_domain),
+        ExpectedRecord("A", _zone_label(root_domain, zone, "@"), droplet_ip, root_domain),
     ]
     if routing_mode != "path":
-        records.append(ExpectedRecord("A", "api", droplet_ip, f"api.{root_domain}"))
+        records.append(ExpectedRecord("A", _zone_label(root_domain, zone, "api"), droplet_ip, f"api.{root_domain}"))
     for label in parse_extra_subdomains(config):
-        records.append(ExpectedRecord("A", label, droplet_ip, f"{label}.{root_domain}"))
+        records.append(ExpectedRecord("A", _zone_label(root_domain, zone, label), droplet_ip, f"{label}.{root_domain}"))
     return records
 
 

@@ -16,6 +16,7 @@ from operations.ssh import trust_on_first_use
 from operations.dns_logic import (
     ensure_caddy_records,
     expected_caddy_a_records,
+    dns_zone,
     fetch_domain_records,
     format_caddy_routing_summary,
     verify_caddy_records,
@@ -321,12 +322,16 @@ def check_dns_authoritative(config, **kw):
     fix_wrong = kw.get("fix_wrong_dns", False)
     verbose = kw.get("verbose", False)
 
-    expected = expected_caddy_a_records(config)
+    try:
+        expected = expected_caddy_a_records(config)
+    except ValueError as e:
+        return _result("DNS authoritative (operations.do)", False, str(e))
     if not expected:
         return _result("DNS authoritative (operations.do)", False, "Could not derive expected records")
+    zone = dns_zone(config)
 
     try:
-        existing = fetch_domain_records(client, root_domain)
+        existing = fetch_domain_records(client, zone)
         issues = verify_caddy_records(existing, expected)
 
         if issues and configure_dns:
@@ -335,7 +340,7 @@ def check_dns_authoritative(config, **kw):
             if missing or (wrong and fix_wrong):
                 actions = ensure_caddy_records(
                     client,
-                    root_domain,
+                    zone,
                     expected,
                     dry_run=dry_run,
                     fix_wrong=fix_wrong,
@@ -344,7 +349,7 @@ def check_dns_authoritative(config, **kw):
                     if verbose or configure_dns:
                         click.echo(f"    DNS configure: {action}")
                 if not dry_run and actions:
-                    existing = fetch_domain_records(client, root_domain)
+                    existing = fetch_domain_records(client, zone)
                     issues = verify_caddy_records(existing, expected)
 
         if issues:

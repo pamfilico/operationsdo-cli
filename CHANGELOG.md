@@ -1,6 +1,33 @@
 # Changelog
 
 
+## 0.60.1 (2026-12-06)
+
+### Fixed
+- The GitHub copy refused 0.59.0 and 0.60.0 (internal names in examples and tests). Examples renamed; nothing
+  else changed. 0.60.0's `DNS_ZONE` and 0.59.0's `do backups` reach GitHub with this release.
+
+## 0.60.0 (2026-12-06)
+
+### Added
+- **Subdomain apps inside a parent zone:** rc key `DNS_ZONE`. With `ROOT_DOMAIN=shop.pamfili.co` and
+  `DNS_ZONE=pamfili.co`, deploy preflight, `do dns configure` and `do dns verify` check the records `shop`
+  and `api.shop` in the zone `pamfili.co` (before: `@`/`api` of ROOT_DOMAIN, so a subdomain app failed
+  preflight with "A api missing"). Without `DNS_ZONE` nothing changes.
+
+## 0.59.0 (2026-12-06)
+
+### Added
+- **Scheduled backups through operations.do:** `operationsdo do backups list | add-spaces | schedule | run | history`.
+  `add-spaces NAME --bucket --region --from-rc <rc> [--suffix _BACKUPS]` adds a Spaces bucket as a destination,
+  reading its key pair from the rc (never printed, never an argument), then test-writes it; `schedule CLUSTER --db
+  DB --to DEST [--to MIRROR] --every 24h --daily 7 --weekly 4 --monthly 3` creates the job (the cluster by name).
+  Both are find-or-create. Needs a key with the `backups` scope (`operationsdo admin token -- …`); no
+  DigitalOcean token on this machine. SDK 0.11.0.
+- `do spaces client CLIENT [--create BUCKET --rc <rc>]`: a client's buckets and scoped keys through
+  operations.do; with `--create` find-or-create the bucket and a key scoped to it, the secret straight into the rc.
+- `host resize`: shutdown, resize (CPU/RAM only unless `--disk`), power on, check the containers.
+
 ## 0.58.0 (2026-12-05)
 
 ### Added

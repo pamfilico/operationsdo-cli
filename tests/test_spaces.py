@@ -412,3 +412,67 @@ def test_explicit_spaces_keys_need_no_digitalocean_token(monkeypatch):
     ])
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["bytes"] == 100
+
+
+def test_spaces_client_create_writes_the_key_into_the_rc_without_printing_it(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from click.testing import CliRunner
+    from operations.commands import spaces as SP
+    import operations.ops_api as OA
+
+    class Sp:
+        def create_bucket(self, body, client=None):
+            assert body == {"bucket": "b1", "region": "fra1", "replace_keys": False} and client == "app"
+            return {"bucket": "b1", "access_key": "AK1", "secret_key": "SECRET-xyz"}
+
+    monkeypatch.setattr(OA, "api_for", lambda *a, **k: SimpleNamespace(sdk=SimpleNamespace(do=SimpleNamespace(spaces=Sp()))))
+    rc = tmp_path / "x.operationsdorc"
+    rc.write_text("[DEFAULT]\nSPACES_BUCKET_CORE=old\n\n[production]\nA=1\n")
+    res = CliRunner().invoke(SP.spaces_group, ["client", "app", "--create", "b1", "--rc", str(rc)], obj={"config": {}})
+    assert res.exit_code == 0, res.output
+    assert "SECRET-xyz" not in res.output
+    text = rc.read_text()
+    assert "SPACES_BUCKET_CORE=b1" in text and "SPACES_SECRET_KEY_CORE=SECRET-xyz" in text
+    assert text.index("SPACES_SECRET_KEY_CORE") < text.index("[production]")
+
+
+def test_spaces_client_create_conflict_is_a_clear_error(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from click.testing import CliRunner
+    from operations.commands import spaces as SP
+    import operations.ops_api as OA
+
+    class Sp:
+        def create_bucket(self, body, client=None):
+            return {"conflict": "b1 already has a key (k); pass replace_keys"}
+
+    monkeypatch.setattr(OA, "api_for", lambda *a, **k: SimpleNamespace(sdk=SimpleNamespace(do=SimpleNamespace(spaces=Sp()))))
+    rc = tmp_path / "x.operationsdorc"
+    rc.write_text("[DEFAULT]\n")
+    res = CliRunner().invoke(SP.spaces_group, ["client", "app", "--create", "b1", "--rc", str(rc)], obj={"config": {}})
+    assert res.exit_code != 0 and "--replace-key" in res.output
+
+
+def test_spaces_client_create_checks_the_rc_before_minting_a_key(tmp_path, monkeypatch):
+    """A key minted into an rc that cannot take it is lost (its secret is shown once): refuse first."""
+    from types import SimpleNamespace
+    from click.testing import CliRunner
+    from operations.commands import spaces as SP
+    import operations.ops_api as OA
+
+    called = []
+
+    class Sp:
+        def create_bucket(self, body, client=None):
+            called.append(body)
+            return {"bucket": "b1", "access_key": "AK1", "secret_key": "SECRET-xyz"}
+
+    monkeypatch.setattr(OA, "api_for", lambda *a, **k: SimpleNamespace(sdk=SimpleNamespace(do=SimpleNamespace(spaces=Sp()))))
+    no_section = tmp_path / "empty.operationsdorc"
+    no_section.write_text("")
+    res = CliRunner().invoke(SP.spaces_group, ["client", "app", "--create", "b1", "--rc", str(no_section)], obj={"config": {}})
+    assert res.exit_code != 0 and "Section [DEFAULT] not found" in res.output
+    missing = tmp_path / "missing.operationsdorc"
+    res = CliRunner().invoke(SP.spaces_group, ["client", "app", "--create", "b1", "--rc", str(missing)], obj={"config": {}})
+    assert res.exit_code != 0 and "does not exist" in res.output
+    assert called == []

@@ -11,6 +11,7 @@ from operations.ops_api import Api, api_base
 from operations.dns_logic import (
     ensure_caddy_records,
     expected_caddy_a_records,
+    dns_zone,
     fetch_domain_records,
     format_caddy_routing_summary,
     verify_caddy_records,
@@ -327,7 +328,7 @@ def configure_dns(ctx, fix_wrong, domain):
     """
     config = ctx.obj["config"]
     dry_run = ctx.obj.get("dry_run", False)
-    domain = (domain or config.get("ROOT_DOMAIN", "")).strip()
+    domain = (domain or dns_zone(config)).strip()
     if not domain:
         raise click.UsageError("--domain required (or set ROOT_DOMAIN in config)")
 
@@ -397,7 +398,7 @@ def configure_dns(ctx, fix_wrong, domain):
 def verify_dns(ctx, domain):
     """Fetch DNS records and verify Caddy A records match DROPLET_IP (no changes)."""
     config = ctx.obj["config"]
-    domain = (domain or config.get("ROOT_DOMAIN", "")).strip()
+    domain = (domain or dns_zone(config)).strip()
     if not domain:
         raise click.UsageError("--domain required (or set ROOT_DOMAIN in config)")
 
