@@ -294,12 +294,23 @@ def _check_all(ssh, steps) -> list[tuple]:
 @host_group.command("apply")
 @click.argument("name")
 @click.option("--yes", is_flag=True, help="Apply the drift (default: show it and change nothing).")
+@click.option("--tls-ask", default=None, metavar="URL",
+              help="Let the edge issue certificates on demand, asking this URL first (a tenant's backend by "
+                   "container name). Kept in the host rc as EDGE_TLS_ASK; '' turns it off.")
 @_host_rc_opt
 @_token_opt
 @click.pass_context
-def apply(ctx, name, yes, host_rc, token):
+def apply(ctx, name, yes, tls_ask, host_rc, token):
     """Reconcile the host to the standard profile. Idempotent: twice = no drift."""
     h = load_host(ctx, name, host_rc, token)
+    _require_host(h)
+    save_ask = tls_ask is not None and tls_ask.strip() != (h.cfg.get("EDGE_TLS_ASK") or "").strip()
+    try:   # before it goes into the rc text: a newline there would be a new rc line
+        host_profile.edge_caddyfile(tls_ask=(tls_ask if tls_ask is not None else h.cfg.get("EDGE_TLS_ASK") or "").strip())
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    if save_ask:
+        h.set("host", {"EDGE_TLS_ASK": tls_ask.strip()})
     cfg = _require_host(h)
     _wait_ssh(cfg, ctx, timeout=60 if not yes else 300)
     with _ssh(cfg, ctx) as ssh:
@@ -310,6 +321,8 @@ def apply(ctx, name, yes, host_rc, token):
             mark = click.style("ok   ", fg="green") if ok else click.style("DRIFT", fg="yellow")
             click.echo(f"  {mark} {st.name:<20} {st.want}")
         if not drift:
+            if save_ask and yes:
+                h.save()
             click.echo(click.style("✓ ", fg="green") + f"{name} matches profile v{host_profile.PROFILE_VERSION}.")
             return
         if not yes:
@@ -326,6 +339,8 @@ def apply(ctx, name, yes, host_rc, token):
             code, _, _ = ssh.run(st.check, stream=False)
             if code != 0:
                 raise click.ClickException(f"{st.name} applied but its check still fails — stopping here.")
+    if save_ask:
+        h.save()
     click.echo(click.style("✓ ", fg="green") + f"{name} reconciled ({len(drift)} step(s)).")
 
 

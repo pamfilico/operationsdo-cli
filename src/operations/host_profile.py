@@ -12,6 +12,7 @@ break-glass keys are in place), docker before the edge.
 from __future__ import annotations
 
 import json
+import re
 import shlex
 from dataclasses import dataclass
 from typing import Callable
@@ -72,10 +73,39 @@ def _same_file(path: str, content: str) -> str:
     return f"printf '%s' {shlex.quote(content)} | cmp -s - {shlex.quote(path)}"
 
 
-def edge_caddyfile(acme_email: str = "") -> str:
-    head = f"{{\n\temail {acme_email}\n}}\n\n" if acme_email else ""
+def edge_caddyfile(acme_email: str = "", tls_ask: str = "") -> str:
+    """The host's Caddyfile. Global options are the host's alone: a tenant's site file cannot set them.
+
+    ``tls_ask`` (host rc ``EDGE_TLS_ASK``) lets one tenant serve hostnames it learns at runtime
+    (``tls { on_demand }`` in its site file): Caddy asks that URL before every such certificate and
+    issues only on a 2xx. Sites with explicit names never use it.
+    """
+    opts = []
+    if acme_email:
+        opts.append(f"\temail {acme_email}\n")
+    if tls_ask:
+        if not re.fullmatch(r"https?://[A-Za-z0-9._-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?", tls_ask):
+            raise ValueError("EDGE_TLS_ASK must be a plain http(s) URL, e.g. http://shop_backend:5000/domains/check")
+        opts.append(f"\ton_demand_tls {{\n\t\task {tls_ask}\n\t}}\n")
+    head = "{\n" + "".join(opts) + "}\n\n" if opts else ""
     return (f"{head}# Each tenant's sites: /srv/edge/sites/<slug>.caddy, installed by its deploy.\n"
             "import /etc/caddy/sites/*.caddy\n")
+
+
+def _edge_reconfigure(caddyfile: str) -> str:
+    """Change the RUNNING edge's Caddyfile: in place, validated, restored on failure, no restart.
+
+    The file is a single-file bind mount, which follows the inode: replacing it with ``mv`` leaves the
+    container on the old content, and the reload then succeeds without changing anything.
+    """
+    f = f"{EDGE_DIR}/Caddyfile"
+    caddy = f"docker exec {tenancy.EDGE_CONTAINER} caddy"
+    cfg = f"--config {tenancy.EDGE_CADDYFILE} --adapter caddyfile"
+    return (f"cp {f} {f}.prev && printf '%s' {shlex.quote(caddyfile)} > {f} && "
+            f"if docker exec {tenancy.EDGE_CONTAINER} cat {tenancy.EDGE_CADDYFILE} | cmp -s - {f} && "
+            f"{caddy} validate {cfg} >/dev/null && {caddy} reload {cfg}; then rm -f {f}.prev; "
+            f"else cat {f}.prev > {f}; {caddy} reload {cfg} >/dev/null 2>&1; "
+            "echo 'the edge refused the new Caddyfile; the previous one is back' >&2; exit 1; fi")
 
 
 def authorized_keys_want(host_pub: str, breakglass_pub: str) -> tuple[str, str]:
@@ -123,7 +153,7 @@ def steps(cfg: dict, *, install_docker: Callable) -> list[Step]:
     host = cfg["HOST_NAME"]
     swap = cfg.get("SWAP") or "2G"
     image = cfg.get("EDGE_IMAGE") or EDGE_IMAGE_DEFAULT
-    caddyfile = edge_caddyfile(cfg.get("ACME_EMAIL") or "")
+    caddyfile = edge_caddyfile(cfg.get("ACME_EMAIL") or "", (cfg.get("EDGE_TLS_ASK") or "").strip())
     daemon = json.dumps(DAEMON_JSON, indent=2, sort_keys=True) + "\n"
     ak_apply, ak_check = authorized_keys_want(cfg["HOST_PUBLIC_KEY"], cfg["BREAKGLASS_PUBLIC_KEY"])
     fw_want = " ".join(sorted(f"allow {r}" for r in FIREWALL))
@@ -185,11 +215,10 @@ def steps(cfg: dict, *, install_docker: Callable) -> list[Step]:
               + _same_file(f"{EDGE_DIR}/Caddyfile", caddyfile) + " && "
               f"[ \"$(docker inspect -f '{{{{.Config.Image}}}} {{{{.State.Running}}}}' {tenancy.EDGE_CONTAINER} 2>/dev/null)\" = {shlex.quote(image + ' true')} ]"),
              (f"install -d -m 755 {tenancy.EDGE_SITES_DIR} && "
-              + _write_file(f"{EDGE_DIR}/Caddyfile", caddyfile) + " && "
               "{ docker network inspect edge >/dev/null 2>&1 || docker network create edge >/dev/null; } && "
               f"if [ \"$(docker inspect -f '{{{{.Config.Image}}}} {{{{.State.Running}}}}' {tenancy.EDGE_CONTAINER} 2>/dev/null)\" = {shlex.quote(image + ' true')} ]; "
-              f"then docker exec {tenancy.EDGE_CONTAINER} caddy reload --config {tenancy.EDGE_CADDYFILE} --adapter caddyfile; "
-              f"else docker rm -f {tenancy.EDGE_CONTAINER} >/dev/null 2>&1; {edge_run} >/dev/null; fi"),
+              f"then {_edge_reconfigure(caddyfile)}; "
+              f"else {_write_file(f'{EDGE_DIR}/Caddyfile', caddyfile)}; docker rm -f {tenancy.EDGE_CONTAINER} >/dev/null 2>&1; {edge_run} >/dev/null; fi"),
              f"Caddy {image} on :80/:443, network 'edge', sites from {tenancy.EDGE_SITES_DIR}"),
         Step("host.json", host_json_check(host),
              host_json_apply(host, cfg.get("DROPLET_NAME") or "", cfg.get("BREAKGLASS_FINGERPRINT") or ""),

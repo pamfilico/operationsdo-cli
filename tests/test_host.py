@@ -156,3 +156,50 @@ def test_host_resize_sequence(monkeypatch):
     assert [c[0] for c in calls] == ["power_off", "resize", "power_on"]
     assert calls[1][1] == {"size": "s-2vcpu-4gb"}          # CPU/RAM only unless --disk
     assert "SIZE=s-2vcpu-4gb" in rc.text and saved
+
+
+# ── on-demand TLS on the shared edge ─────────────────────────────────────────
+ASK = "http://shop_backend:5000/api/v1/internal/domains/check"
+
+
+def test_edge_caddyfile_without_ask_is_unchanged():
+    from operations.host_profile import edge_caddyfile
+    assert "on_demand" not in edge_caddyfile() and not edge_caddyfile().startswith("{")
+    assert edge_caddyfile("ops@example.com").startswith("{\n\temail ops@example.com\n}\n\n")
+
+
+def test_edge_caddyfile_has_one_global_block_with_the_ask():
+    from operations.host_profile import edge_caddyfile
+    text = edge_caddyfile("ops@example.com", ASK)
+    assert text.startswith(f"{{\n\temail ops@example.com\n\ton_demand_tls {{\n\t\task {ASK}\n\t}}\n}}\n\n")
+    assert text.endswith("import /etc/caddy/sites/*.caddy\n")
+
+
+@pytest.mark.parametrize("bad", ["shop_backend:5000", "http://x/a}\n}\nevil.example {", "http://x/a b"])
+def test_apply_refuses_an_ask_that_is_not_a_plain_url(tmp_path, box, bad):
+    res = CliRunner().invoke(host_mod.host_group, ["apply", "pamfilico", "--yes", "--tls-ask", bad,
+                                                   "--host-rc", str(_host_rc(tmp_path))], obj={})
+    assert res.exit_code != 0 and "EDGE_TLS_ASK" in res.output
+    assert box.instances == []
+
+
+def test_tls_ask_is_kept_in_the_host_rc_only_when_applied(tmp_path, monkeypatch):
+    class OkBox(FakeBox):
+        def run(self, cmd, stream=False):
+            return 0, "", ""
+    monkeypatch.setattr(host_mod, "SSHConnection", OkBox)
+    rc = _host_rc(tmp_path)
+    args = ["apply", "pamfilico", "--tls-ask", ASK, "--host-rc", str(rc)]
+    assert CliRunner().invoke(host_mod.host_group, args, obj={}).exit_code == 0
+    assert "EDGE_TLS_ASK" not in rc.read_text()
+    assert CliRunner().invoke(host_mod.host_group, [*args, "--yes"], obj={}).exit_code == 0
+    assert load_config(rc, "host")["EDGE_TLS_ASK"] == ASK
+
+
+def test_a_running_edge_is_reconfigured_in_place_and_restored_on_failure():
+    """mv would give the bind-mounted file a new inode the container never sees."""
+    from operations.host_profile import _edge_reconfigure
+    cmd = _edge_reconfigure("x")
+    assert "mv " not in cmd and "> /srv/edge/Caddyfile" in cmd
+    assert cmd.index("caddy validate") < cmd.index("caddy reload")
+    assert "cat /srv/edge/Caddyfile.prev > /srv/edge/Caddyfile" in cmd and "exit 1" in cmd

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.61.0 (2026-12-06)
+
+### Added
+- **On-demand certificates on a shared host:** `host apply <host> --tls-ask URL` (host rc `EDGE_TLS_ASK`). One tenant
+  can serve hostnames it learns at runtime (`tls { on_demand }` in its site file); the edge asks URL before each
+  such certificate and issues only on a 2xx.
+
+### Fixed
+- `host apply` changed the edge's Caddyfile by replacing it, which a running container's bind mount does not
+  see: the reload kept the old options. It is now written in place, validated, and restored on failure.
 
 ## 0.60.1 (2026-12-06)
 
