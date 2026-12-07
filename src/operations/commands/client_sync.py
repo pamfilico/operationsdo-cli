@@ -359,6 +359,38 @@ def create(ctx, name, slug, parent, description, rc_path, target, token, api_url
                    f"· domains {summary['domains']} · hosts {summary['hosts']}")
 
 
+@client_group.command("delete")
+@click.argument("slug")
+@click.option("--confirm", default=None, help="The slug again, instead of typing it.")
+@click.option("--token", default=None)
+@click.option("--api-url", "api_url", default=None,
+              help="Override OPERATIONS_API_URL.")
+@click.pass_context
+def delete(ctx, slug, confirm, token, api_url):
+    """Delete an EMPTY client. It cannot be undone.
+
+        operationsdo client delete oldshop
+
+    operations.do refuses a client that still holds anything (sub-applications, machines, databases,
+    domains, a stored rc, members, …) and says what. Needs a key with clients:write.
+    """
+    config = ctx.obj.get("config") or {}
+    headers = _headers(config, token)
+    base = _api_base(config, api_url)
+    _announce_target(base)
+
+    clients = _request("GET", f"{base}/user/clients", headers) or []
+    client = next((c for c in clients if c["slug"] == slug), None)
+    if client is None:
+        raise click.ClickException(f"No client {slug!r} on operations.do.")
+    if confirm is None:
+        confirm = click.prompt(f"Deleting {client['name']} cannot be undone. Type {slug} to confirm")
+    if confirm != slug:
+        raise click.ClickException("That is not its slug; nothing was deleted.")
+    _request("DELETE", f"{base}/user/clients/{client['id']}", headers)
+    click.echo(click.style("✓ ", fg="green") + f"deleted {slug}")
+
+
 @client_group.command("set-parent")
 @click.argument("slug")
 @click.argument("parent", required=False)

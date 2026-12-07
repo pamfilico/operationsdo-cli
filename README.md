@@ -79,7 +79,7 @@ Commands are grouped by what they act on: `operationsdo <namespace> <command>`. 
 | `do` | DigitalOcean account resources | machines, snapshots, databases, redis, spaces, dns, apps, appspec |
 | `gitlab` | the project's GitLab side, through operations.do (no GitLab token in the rc) | status, health, vars, pipelines, mrs, branches, runner, pages, webhook, deploy-tokens, connectors, bind, unbind, clients, adopt, ci-vars, upsert-var, compare-var, mask-vars, protect-branch, schedule-security, check-repo, init |
 | `smtp2go` | SMTP2GO keys held by operations.do: accounts, sub-accounts, sender domains, SMTP users (read-only) | list, add, show, domains, sync, rotate, rename, activate, deactivate, remove |
-| `client` | the app's operations.do client and its API keys | list, tree, create, set-parent, move, push, pull, status, keys, rotate-keys, key (grant, revoke-scope, list) |
+| `client` | the app's operations.do client and its API keys | list, tree, create, delete, set-parent, move, push, pull, status, keys, rotate-keys, key (grant, revoke-scope, list) |
 | `app` | one app by its operations.do identity, prod or dev | logs, containers, health, evidence, spaces |
 | `run` | the app's local stack, from an rc section | `operationsdo run --dev` · `--staging-local` · `--<section>` |
 | `rc` | the `.operationsdorc` file itself | show, list, keys, health, describe, stamp |

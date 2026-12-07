@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.63.0 (2026-12-07)
+
+### Added
+- `client delete <slug>` deletes an empty client after you type its slug (or `--confirm <slug>`). operations.do refuses
+  one that still holds anything and says what. Needs a key with `clients:write`.
+
 ## 0.62.0 (2026-12-07)
 
 ### Added
