@@ -834,6 +834,20 @@ written into the rc.
 operationsdo gitlab init --gitlab-token <your GitLab personal access token>
 ```
 
+### One client: is it up
+
+```bash
+operationsdo client mysuite health                # its machines, a row per app; exit 1 when something is wrong
+operationsdo client shop health                   # one app: addresses, containers, memory, certificate
+operationsdo client shop health --saved           # the last saved result, without a check
+operationsdo client mysuite health incidents      # past problems
+operationsdo client mysuite health watch --every 5 --email --to me@example.com --weekly "mon 09:00"
+operationsdo client mysuite health restart box-1  # DANGEROUS: every app on it goes offline for a minute or two
+```
+
+operations.do does the checking, so this needs an API key and no SSH key. The addresses are the rc's
+`HEALTHCHECK_URLS`. A pending restart or a missing check is listed under "to do" and does not count as a problem.
+
 ### One client: structure and monthly cost
 
 ```bash

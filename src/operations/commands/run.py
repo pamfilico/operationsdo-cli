@@ -99,12 +99,22 @@ _SECRET_KEY = re.compile(r"SECRET|PASSWORD|PASSWD|TOKEN|API_KEY|_KEY$|_B64$|URI|
 # ── the rc ───────────────────────────────────────────────────────────────────────────────────────
 
 
-def _parser(path: Path) -> configparser.ConfigParser:
+#: what `[DEFAULT]` is renamed to when a section's own keys are read without it
+DEFAULT_AS_SECTION = "rc-defaults-read-as-a-plain-section"
+
+
+def _parser(path: Path, *, without_defaults: bool = False) -> configparser.ConfigParser:
     parser = configparser.ConfigParser(interpolation=None, strict=False)
     parser.optionxform = str
-    # `[[fail2ban]]` sub-sections are ops' own syntax, not INI.
-    text = "\n".join(l for l in path.read_text().splitlines() if not l.lstrip().startswith("[["))
-    parser.read_string(text)
+    lines = []
+    for line in path.read_text().splitlines():
+        # `[[fail2ban]]` sub-sections are ops' own syntax, not INI.
+        if line.lstrip().startswith("[["):
+            continue
+        if without_defaults and line.strip() == "[DEFAULT]":
+            line = f"[{DEFAULT_AS_SECTION}]"
+        lines.append(line)
+    parser.read_string("\n".join(lines))
     return parser
 
 
@@ -127,10 +137,17 @@ def section_values(path: Path, name: str) -> dict[str, str]:
 
 
 def own_values(path: Path, name: str) -> dict[str, str]:
-    """Only the keys the section itself sets (not inherited from ``[DEFAULT]``)."""
-    parser = _parser(path)
-    inherited = set(parser.defaults())
-    return {k.upper(): _clean(v) for k, v in parser[name].items() if k not in inherited}
+    """Only the keys the section itself sets: not the ones it gets from ``[DEFAULT]``, but yes the ones
+    it sets again over ``[DEFAULT]``.
+
+    Why the file is read with ``[DEFAULT]`` renamed: configparser merges ``[DEFAULT]`` into every
+    section, so "is this key also in [DEFAULT]" cannot tell an override from an inherited value.
+    Until 0.61.1 it dropped every key [DEFAULT] also had — a run section with ``INHERIT = development``
+    that set its own database URI (found 2026-12-07) silently got [DEFAULT]'s PRODUCTION
+    database through the inherited section instead of its own local one.
+    """
+    parser = _parser(path, without_defaults=True)
+    return {k.upper(): _clean(v) for k, v in parser[name].items()}
 
 
 def repo_root(rc: Path) -> Path:

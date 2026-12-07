@@ -214,3 +214,37 @@ def test_destroy_requires_confirmation(monkeypatch):
     api = _patch(monkeypatch, FakeApi({"*": {}}))
     res = _run(["do", "machines", "destroy", "1"], input="n\n")
     assert res.exit_code != 0 and api.calls == []
+
+
+# ---- the key: environment first (admin token), then the rc; no rc at all must not crash -----
+
+class _Ctx:
+    def __init__(self, obj):
+        self.obj = obj
+
+
+def test_client_takes_the_environment_key_when_there_is_no_rc(monkeypatch):
+    monkeypatch.setenv("OPERATIONS_API_KEY", "ops_envkey")
+    monkeypatch.setenv("OPERATIONS_API_URL", "https://ops.example")
+    seen = {}
+    monkeypatch.setattr(cmd, "OpsApiClient", lambda url, key: seen.update(url=url, key=key) or object())
+    cmd._client(_Ctx({"config": None}))
+    assert seen == {"url": "https://ops.example", "key": "ops_envkey"}
+
+
+def test_client_environment_key_wins_over_the_rc(monkeypatch):
+    monkeypatch.setenv("OPERATIONS_API_KEY", "ops_envkey")
+    monkeypatch.delenv("OPERATIONS_API_URL", raising=False)
+    seen = {}
+    monkeypatch.setattr(cmd, "OpsApiClient", lambda url, key: seen.update(url=url, key=key) or object())
+    cmd._client(_Ctx({"config": {"OPERATIONS_API_KEY": "ops_rckey", "OPERATIONS_API_URL": "https://rc.example"}}))
+    assert seen == {"url": "https://rc.example", "key": "ops_envkey"}
+
+
+def test_client_without_any_key_is_a_usage_error(monkeypatch):
+    import click
+    import pytest
+    monkeypatch.delenv("OPERATIONS_API_KEY", raising=False)
+    monkeypatch.delenv("OPERATIONS_API_URL", raising=False)
+    with pytest.raises(click.UsageError):
+        cmd._client(_Ctx({"config": None}))

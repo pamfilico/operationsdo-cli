@@ -22,6 +22,7 @@ credential the application already has.
 """
 
 import json
+import os
 
 import click
 
@@ -33,12 +34,17 @@ DEFAULT_SIZE = "s-1vcpu-1gb"
 
 
 def _client(ctx) -> OpsApiClient:
-    config = ctx.obj["config"]
-    api_key = config.get("OPERATIONS_API_KEY", "")
-    api_url = config.get("OPERATIONS_API_URL", "")
+    """The environment's key first, then the rc's — as `spaces` does.
+
+    `operationsdo admin token -- operationsdo do machines …` hands its temporary account key over in
+    OPERATIONS_API_KEY; with no rc in the folder the config is None, and this used to crash on it.
+    """
+    config = (ctx.obj or {}).get("config") or {}
+    api_key = (os.environ.get("OPERATIONS_API_KEY") or config.get("OPERATIONS_API_KEY") or "").strip()
+    api_url = (os.environ.get("OPERATIONS_API_URL") or config.get("OPERATIONS_API_URL") or "").strip()
     if not api_key or not api_url:
         raise click.UsageError(
-            "OPERATIONS_API_KEY and OPERATIONS_API_URL must be set in .operationsdorc")
+            "OPERATIONS_API_KEY and OPERATIONS_API_URL must be set (environment or .operationsdorc)")
     return OpsApiClient(api_url, api_key)
 
 

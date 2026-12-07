@@ -155,7 +155,7 @@ def run_scope(api, client_ref: str, words: tuple[str, ...], *, as_json: bool, re
     if head == "unassigned":
         return out(costs(), print_unassigned)
     if head != "subapps":
-        raise click.ClickException(f"Unknown: {head!r}. One of: costs, subapps, unassigned, refresh")
+        raise click.ClickException(f"Unknown: {head!r}. One of: health, costs, subapps, unassigned, refresh")
 
     if not rest or rest == ["list"]:
         data = costs()

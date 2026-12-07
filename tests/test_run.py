@@ -247,3 +247,28 @@ def test_app_flag_picks_the_app_rc_beside_the_suite_rc(repo):
     assert split_names(["prod-local", "web"], stems) == ("web", "prod-local")
     path, is_example = choose_rc(None, "web", repo)
     assert path.name == "web.operationsdorc.example" and is_example
+
+
+def test_a_section_that_sets_a_default_key_again_keeps_its_own_value_over_the_inherited_one(tmp_path):
+    """Found 2026-12-07: the database URI is in [DEFAULT] (production) and [development]
+    inherits it; [local] = INHERIT development + its own local URI. Its own value must win."""
+    path = tmp_path / "devops/operationsdo/shop.operationsdorc"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "[DEFAULT]\n"
+        "DATABASE_URI=postgresql://u:p@production.example.com:25060/app\n"
+        "SHARED=from-default\n"
+        "\n"
+        "[development]\n"
+        "COMPOSE_FILE=dev.yml\n"
+        "ADMIN_USERNAME=theadmin\n"
+        "\n"
+        "[local]\n"
+        "INHERIT=development\n"
+        "COMPOSE_FILE=dev.yml\n"
+        "DATABASE_URI=postgresql://shop:shop@shop-postgres:5432/shop_local\n"
+    )
+    plan = resolve(path, "local", is_example=False)
+    assert plan.env["DATABASE_URI"] == "postgresql://shop:shop@shop-postgres:5432/shop_local"
+    assert plan.env["ADMIN_USERNAME"] == "theadmin"  # still inherited
+    assert plan.env["SHARED"] == "from-default"

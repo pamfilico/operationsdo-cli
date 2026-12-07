@@ -16,6 +16,10 @@ python3 -m venv .venv && .venv/bin/pip install -e . pytest
 
 ## Releasing
 
+**Push to GitLab only. GitLab pushes to GitHub.** The public GitHub repo is a copy that GitLab CI writes on every
+version tag; never push, tag or commit there yourself. If this release needs a new SDK, release the SDK first and
+wait until its tag is on GitHub: `pyproject.toml` installs it from there.
+
 A release is a version tag pushed to GitLab; CI does the rest.
 
 1. Bump `version` in `pyproject.toml` and add the CHANGELOG entry (same commit).

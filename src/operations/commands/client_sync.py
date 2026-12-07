@@ -30,7 +30,9 @@ from pathlib import Path
 
 import click
 
+from operations.commands import client_health
 from operations.commands.client_scope import run_scope
+from operations.ops_api import Api
 import requests
 
 DEFAULT_API = "https://api.operations.do/api/v1"
@@ -158,12 +160,16 @@ class ClientGroup(click.Group):
     """`client <command>` as before; `client <client> …` when the first word is not a command."""
 
     def resolve_command(self, ctx, args):
-        if args and not args[0].startswith("-") and args[0] not in self.commands:
+        if args and not args[0].startswith("-") and (args[0] not in self.commands or self.commands[args[0]].hidden):
+            if args[1:2] == ["health"]:
+                action = args[2] if len(args) > 2 and args[2] in client_health.ACTIONS else None
+                name = f"health-{action}" if action else "health"
+                return name, self.commands[name], [args[0], *args[3 if action else 2:]]
             return "scope", self.commands["scope"], list(args)
         return super().resolve_command(ctx, args)
 
     def format_usage(self, ctx, formatter):
-        formatter.write_usage(ctx.command_path, "[COMMAND | <client> [costs|subapps|unassigned|refresh] ...]")
+        formatter.write_usage(ctx.command_path, "[COMMAND | <client> [health|costs|subapps|unassigned|refresh] ...]")
 
 
 @click.group("client", cls=ClientGroup)
@@ -171,6 +177,8 @@ def client_group():
     """Sync an app's .operationsdorc with its operations.do client — and see one client's structure and cost.
 
     \b
+    operationsdo client <client> health [--saved|--strict|--json]   is it up: machines, apps, certificates
+    operationsdo client <client> health incidents|watch|restart <machine>
     operationsdo client <client>                                sub-apps with their monthly cost
     operationsdo client <client> costs [--refresh]              every resource with its cost
     operationsdo client <client> subapps [<sub-app> [apps [<app> components]]]
@@ -201,6 +209,16 @@ def client_scope(ctx, client_ref, words, token, api_url, as_json, refresh, clust
         return _request(method, f"{base}{path}", headers, payload)
 
     run_scope(api, client_ref, words, as_json=as_json, refresh=refresh, cluster=cluster, engine=engine)
+
+
+def _health_api(config: dict, token: str | None, api_url: str | None) -> Api:
+    base = _api_base(config, api_url)
+    _announce_target(base)
+    headers = _headers(config, token)
+    return Api(base, headers.get("X-API-Key") or headers["SAAS-TOKEN"])
+
+
+client_health.register(client_group, _health_api)
 
 
 @client_group.command("list")

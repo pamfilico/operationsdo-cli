@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.62.0 (2026-12-07)
+
+### Added
+- **Is it up:** `client <client> health` asks operations.do to check a client's machines and every app on them
+  (addresses, containers, memory, certificate). Exit 0 up, 1 a problem; `--strict` fails on to-dos too, `--saved`
+  shows the last result, `--json` the raw one. Needs an API key, no SSH key.
+- `client <client> health incidents` (past problems), `health watch` (automatic checks, an email when something goes
+  down, a weekly to-do email) and `health restart <machine>` (the machine's owner only; asks for its name).
+
+## 0.61.1 (2026-12-07)
+
+- `run`: a section's own value now wins over the inherited section's for keys that `[DEFAULT]` also has.
+  Before, a run section with `INHERIT = development` that set its own `SQLALCHEMY_DATABASE_URI_*` (already in
+  `[DEFAULT]`) got the inherited one, the production database, instead of its local one.
+
 ## 0.61.0 (2026-12-06)
 
 ### Added
