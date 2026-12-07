@@ -22,6 +22,7 @@ lengths and 10-char sha256 fingerprints only.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import click
@@ -66,8 +67,12 @@ def _deps(config: dict) -> engine.Deps:
     # The client's own key: the ledger, the stored rc and DNS are client-scoped. api_for() alone would
     # prefer OPERATIONS_GITLAB_API_KEY when the rc has both, and that key is not scoped to the client.
     token = (config.get("OPERATIONS_API_KEY") or "").strip() or None
+    # SMTP2GO calls are account-wide, so they may use another key: OPERATIONS_SMTP2GO_API_KEY, or the
+    # temporary one of `operationsdo admin token … -- operationsdo -c <rc> secrets rotate …`.
+    wide = (os.environ.get("OPERATIONS_SMTP2GO_API_KEY") or os.environ.get("OPERATIONS_ADMIN_TOKEN")
+            or config.get("OPERATIONS_SMTP2GO_API_KEY") or "").strip()
     return engine.Deps(config, api_for(config, token=token), upload_rc_and_verify, _ssh, _deploy_like_ci,
-                       _http_status)
+                       _http_status, smtp2go_api=api_for(config, token=wide) if wide else None)
 
 
 def _fail(exc: Exception):

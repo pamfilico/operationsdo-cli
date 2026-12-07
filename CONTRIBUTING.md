@@ -54,6 +54,7 @@ GitHub (`pamfilico/operationsdo-cli`) only ever receives release snapshots, made
 
 1. **Branch in a worktree** so parallel work never shares a checkout:
    `git worktree add ../operationsdo-cli-wt-<topic> -b feat/<topic> origin/master`.
+   What those folders are and when to delete them: [Worktrees](#worktrees-the-operationsdo-cli-wt--folders).
 2. **Change + test.** Every new command or option gets a test (above). `python -m pytest -q` must pass.
 3. **Merge to master** (fast-forward or merge commit) and push: `git push origin master`. CI runs the
    tests on every push.
@@ -68,3 +69,23 @@ GitHub (`pamfilico/operationsdo-cli`) only ever receives release snapshots, made
 (`PRIVATE_NAMES` in `scripts/publish-github.sh`) or a public IP address. Examples, tests, help texts
 and the CHANGELOG use placeholders (`web`, `scraper`, `shopapp`, `example.com`, 198.51.100.0/24).
 Run `scripts/publish-github.sh --dry-run` on a clean tree after tagging to check before pushing.
+
+## Worktrees: the `operationsdo-cli-wt-*` folders
+
+`wt` = git **worktree**: a second folder of this same repo with another branch checked out. It is not a clone, a
+fork or a separate project: all of them share the `.git` of `operationsdo-cli/`. One is made per change, so two
+sessions can work at once without switching each other's branch. `operationsdo-cli/` is the main one, on `master`.
+Older ones may lack the `wt-` part of the name (`operationsdo-cli-<topic>`); `git worktree list` shows them all.
+
+They are temporary: once the branch is in `master` the folder holds nothing new, so delete it after the release.
+
+```bash
+git worktree list                                             # every folder and its branch
+git -C ../operationsdo-cli-wt-<topic> status --short          # must be empty
+git log --oneline origin/master..<branch>                     # must be empty: all of it is in master
+git worktree remove ../operationsdo-cli-wt-<topic> && git branch -d <branch>
+```
+
+Never `rm -rf` one (git keeps listing it; `git worktree prune` cleans that up). `git worktree remove` refuses a
+folder with uncommitted files, but it deletes **ignored** ones (a local `.operationsdorc`, a `.venv`) without asking:
+look first with `git -C <folder> status --short --ignored`.

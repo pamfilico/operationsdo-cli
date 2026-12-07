@@ -45,6 +45,7 @@ class World:
         self.gitlab = None
         self.ledger = []          # (status, fields)
         self.containers = {}      # name -> env
+        self.workdirs = {}        # name -> compose working dir, when not this app's
         self.fail_deploy = 0
         self.lose_rotate_answer = False
         self.http = 200
@@ -100,7 +101,7 @@ class World:
         if cmd == "true":
             return 0, "", ""
         if cmd.startswith("docker ps"):
-            return 0, "\n".join(self.containers), ""
+            return 0, "\n".join(f"{n}|{self.workdirs.get(n, '/opt/myapp')}" for n in self.containers), ""
         if " printenv " in cmd and cmd.endswith(">/dev/null 2>&1"):
             name, key = cmd.split()[2], cmd.split()[4]
             return (0 if self.containers[name].get(key) else 1), "", ""
@@ -332,3 +333,27 @@ def test_smtp_login_is_tested_from_a_container_with_the_plain_name():
     import inspect
     src = inspect.getsource(engine._verify)
     assert "plain_holders" in src and 'var in ("SMTP_PASSWORD", "EMAIL_SERVER_PASSWORD")' in src
+
+
+def _with_neighbour(world, env):
+    world.containers["neighbour"] = env
+    world.workdirs["neighbour"] = "/opt/myapp2"          # not under /opt/myapp, though it starts like it
+    deps = world.deps()
+    deps.config["DEPLOY_PATH"] = "/opt/myapp"
+    return deps
+
+
+def test_another_app_on_a_shared_host_is_never_recreated(world):
+    """It has a key of the same NAME and its own value: not ours to touch, and not a failure either."""
+    deps = _with_neighbour(world, {"EMAIL_SERVER_PASSWORD": "its-own", "EMAIL_SERVER_USER": "neighbour-prod"})
+    engine.rotate(world.rc_path, _section(world, "SMTP_PASSWORD"), "production", deps)
+    assert world.recreated and not any("neighbour" in cmd for cmd in world.recreated)
+    assert world.containers["neighbour"]["EMAIL_SERVER_PASSWORD"] == "its-own"
+    assert world.statuses()[-1] == "verified"
+
+
+def test_another_app_still_on_the_old_value_is_reported_not_recreated(world):
+    deps = _with_neighbour(world, {"EMAIL_SERVER_PASSWORD": "old-pass"})
+    with pytest.raises(RotationError, match="another app on this host"):
+        engine.rotate(world.rc_path, _section(world, "SMTP_PASSWORD"), "production", deps)
+    assert not any("neighbour" in cmd for cmd in world.recreated)

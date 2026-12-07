@@ -38,6 +38,7 @@ from operations.secrets.sections import (
     set_in_section,
 )
 
+_UUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 ORDER = ("started", "applied", "staged", "published", "deployed", "verified")
 
 
@@ -79,20 +80,31 @@ def _reached(j: Journal, status: str) -> bool:
 class Deps:
     """Everything outside this process, so the engine can be tested against fakes."""
 
-    def __init__(self, config: dict, api, gitlab_upload, ssh_factory, deploy, http_get=None):
+    def __init__(self, config: dict, api, gitlab_upload, ssh_factory, deploy, http_get=None, smtp2go_api=None):
         self.config = config
         self.api = api                      # operations.do (ops_api.Api)
         self.gitlab_upload = gitlab_upload  # (rc_path, config) -> None, raises on mismatch
         self.ssh_factory = ssh_factory      # (config) -> context manager with .run(cmd, stream=False)
         self.deploy = deploy                # (ssh, config) -> None
         self.http_get = http_get            # (url) -> status code
+        # SMTP2GO routes are account-wide: operations.do refuses an app's client-scoped key there.
+        self.smtp2go_api = smtp2go_api or api
+        self._client_id: str | None = None
 
     @property
     def client_id(self) -> str:
         ref = (self.config.get("OPERATIONS_CLIENT_ID") or self.config.get("OPERATIONS_CLIENT") or "").strip()
         if not ref:
             raise RotationError("The rc does not name its client (OPERATIONS_CLIENT_ID).")
-        return ref
+        if _UUID.fullmatch(ref):
+            return ref
+        # An rc may name its client by slug; these routes take the id only (a slug answers 400).
+        if self._client_id is None:
+            row = next((c for c in self.api.get("/user/clients") or [] if c.get("slug") == ref), None)
+            if row is None:
+                raise RotationError(f"No client {ref!r} on operations.do (OPERATIONS_CLIENT_ID).")
+            self._client_id = row["id"]
+        return self._client_id
 
 
 # ── steps ─────────────────────────────────────────────────────────────────────────────────────────
@@ -111,10 +123,10 @@ def _ledger(deps: Deps, j: Journal, status: str, **fields) -> None:
 
 def _smtp2go_target(deps: Deps, username: str) -> tuple[str, str | None]:
     """(stored SMTP2GO key id, sub-account id or None) of the account that holds ``username``."""
-    for key in deps.api.get("/smtp2go/keys") or []:
+    for key in deps.smtp2go_api.get("/smtp2go/keys") or []:
         if key.get("nested_under") or not key.get("is_active", True):
             continue
-        detail = deps.api.get(f"/smtp2go/keys/{key['id']}") or {}
+        detail = deps.smtp2go_api.get(f"/smtp2go/keys/{key['id']}") or {}
         for account in detail.get("accounts") or []:
             if any(u.get("username") == username for u in account.get("smtp_users") or []):
                 return key["id"], (account.get("external_id") if account.get("kind") == "subaccount" else None)
@@ -173,7 +185,7 @@ def _stage_standard(rc_path: Path, section: Section, j: Journal) -> None:
 
 def _apply_smtp2go(rc_path: Path, section: Section, j: Journal, deps: Deps, enable: bool) -> None:
     facts = j.extra
-    data = deps.api.post(f"/smtp2go/keys/{facts['key_id']}/smtp-users/{facts['username']}/rotate-password", {
+    data = deps.smtp2go_api.post(f"/smtp2go/keys/{facts['key_id']}/smtp-users/{facts['username']}/rotate-password", {
         "subaccount_id": facts.get("subaccount_id"), "client": deps.client_id,
         "password_keys": section.keys, "target": j.target, "enable": enable})
     j.fp_new = data["fingerprint"]
@@ -233,6 +245,22 @@ def _holds(fps: dict[str, str], j: Journal, wanted: set[str]) -> list[str]:
     return [v for v, d in fps.items() if d != empty and (v in j.keys or d in wanted)]
 
 
+def _containers(ssh, config: dict) -> list[tuple[str, bool]]:
+    """Every running container → (name, is it THIS app's). On a shared host the neighbours carry keys of
+    the same NAME (EMAIL_SERVER_PASSWORD) with their own values: matched by name alone, a rotation went on to
+    recreate another tenant's services with this app's env file (2026-12-07; the command failed, by luck).
+    This app's are the ones whose compose files live under DEPLOY_PATH (no DEPLOY_PATH: all of them)."""
+    root = (config.get("DEPLOY_PATH") or "").rstrip("/")
+    _, out, _ = ssh.run("docker ps --format '{{.Names}}|{{.Label \"com.docker.compose.project.working_dir\"}}'",
+                        stream=False)
+    found = []
+    for line in out.splitlines():
+        name, _, workdir = line.strip().partition("|")
+        if name:
+            found.append((name, not root or workdir == root or workdir.startswith(root + "/")))
+    return found
+
+
 def _deploy_env_file(config: dict) -> str | None:
     """The env file the deploy wrote and interpolates from: ``<DEPLOY_PATH>/<ENV_FILE>`` (absolute, since
     the recreate runs from the compose file's own folder)."""
@@ -244,16 +272,15 @@ def _deploy_env_file(config: dict) -> str | None:
 
 
 def _recreate_holders(j: Journal, deps: Deps) -> None:
-    """Recreate every compose service whose container carries a rotated key. A rollout recreates
+    """Recreate every compose service OF THIS APP whose container carries a rotated key. A rollout recreates
     only what changed IMAGE; compose does not count a changed env file, so a rotated value would
     sit in the file while every container kept the old one (2026-12-01). Compose's own labels on
     each container say which project, files and service to recreate. Idempotent."""
     wanted = {f for f in (j.fp_old, j.fp_new) if f}
     with deps.ssh_factory(deps.config) as ssh:
-        _, names, _ = ssh.run("docker ps --format '{{.Names}}'", stream=False)
         groups: dict[tuple[str, str, str], set[str]] = {}
-        for name in (n.strip() for n in names.splitlines() if n.strip()):
-            if not _holds(_env_fps(ssh, name), j, wanted):
+        for name, ours in _containers(ssh, deps.config):
+            if not ours or not _holds(_env_fps(ssh, name), j, wanted):
                 continue
             _, labels, _ = ssh.run(
                 "docker inspect -f '{{index .Config.Labels \"com.docker.compose.project\"}}|"
@@ -284,12 +311,16 @@ def _verify(rc_path: Path, section: Section, j: Journal, deps: Deps, settle_s: i
     holds the old one (a suite container sees plain ``X`` for the rc's ``X_<APP>``)."""
     carried = 0
     with deps.ssh_factory(deps.config) as ssh:
-        _, names, _ = ssh.run("docker ps --format '{{.Names}}'", stream=False)
-        containers = [n.strip() for n in names.splitlines() if n.strip()]
         holders = []
         plain_holders = []   # containers that carry it under the plain name an SMTP client reads
-        for name in containers:
+        for name, ours in _containers(ssh, deps.config):
             fps = _env_fps(ssh, name)
+            if not ours:
+                stale = [v for v, d in fps.items() if d == j.fp_old]
+                if stale:
+                    raise RotationError(f"{name} (another app on this host) {stale[0]} still holds the OLD value: "
+                                        "rotate or redeploy it from its own rc")
+                continue
             for var in _holds(fps, j, {f for f in (j.fp_old, j.fp_new) if f}):
                 if fps[var] != j.fp_new:
                     raise RotationError(f"{name} {var} has fp {fps[var]}, expected {j.fp_new}"

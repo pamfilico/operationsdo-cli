@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.63.1 (2026-12-07)
+
+### Fixed
+- `secrets rotate` / `resume` on a shared host: only this app's containers (compose files under `DEPLOY_PATH`) are
+  recreated. Before, a neighbour with a key of the same name (`EMAIL_SERVER_PASSWORD`) was recreated too, with the
+  wrong app's env file. A neighbour that still holds the old value is now reported, never touched.
+- `secrets rotate` of an SMTP2GO password works from an app's rc: the SMTP2GO calls use `OPERATIONS_SMTP2GO_API_KEY`
+  or the temporary key of `operationsdo admin token … -- operationsdo -c <rc> secrets rotate …`; the rest keeps the app's key.
+- `secrets` accepts an rc that names its client by slug (`OPERATIONS_CLIENT_ID=myapp`); it answered 400.
+
 ## 0.63.0 (2026-12-07)
 
 ### Added
