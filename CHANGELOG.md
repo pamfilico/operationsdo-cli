@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.64.0 (2026-12-08)
+
+### Added
+- `gitlab runner inspect <machine>` shows what fills a runner machine's disk, whether a job or a clean is running, and
+  which of its registrations are paused. Changes nothing.
+- `gitlab runner clean <machine>` frees its disk: paused, its job ends, unused images and cache go, resumed.
+- `gitlab runner pause` / `resume` also take a machine id: the whole machine, in every group it serves. Only new
+  jobs stop; the running one goes on and the droplet stays up.
+
 ## 0.63.1 (2026-12-07)
 
 ### Fixed

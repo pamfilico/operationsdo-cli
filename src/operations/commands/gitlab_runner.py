@@ -38,6 +38,12 @@ def runner_group(ctx):
         operationsdo gitlab runner logs --via api     every job each machine ran
         operationsdo gitlab runner jobs / stats       the recorded history, typical durations
         operationsdo gitlab runner job ID [--source gitlab]
+
+    A runner machine that is full or misbehaving:
+
+        operationsdo gitlab runner inspect MACHINE_ID     what fills its disk, what it runs
+        operationsdo gitlab runner clean MACHINE_ID       free its disk
+        operationsdo gitlab runner pause MACHINE_ID       no new jobs (resume: take them again)
     """
     pass
 
@@ -462,24 +468,76 @@ def runner_list(ctx, as_json):
                    f"machine={m.get('id') or '-'}")
 
 
+def _set_paused(ctx, target: str, paused: bool) -> None:
+    api, _ = _machines_api(ctx)
+    word = "pause" if paused else "resume"
+    if target.isdigit():
+        getattr(api.sdk.gitlab.runners, word)(int(target))
+        click.echo(f"{word.capitalize()}d runner {target}")
+        return
+    m = getattr(api.sdk.gitlab.runner_machines, word)(target) or {}
+    ids = ", ".join(str(i) for i in m.get("runner_ids") or [])
+    click.echo(f"{word.capitalize()}d machine {m.get('name') or target} (runners {ids})")
+
+
 @runner_group.command("pause")
-@click.argument("runner_id", type=int)
+@click.argument("target", metavar="MACHINE_ID|RUNNER_ID")
 @click.pass_context
-def runner_pause(ctx, runner_id):
-    """Stop a runner taking new jobs (reversible with `resume`)."""
-    api, base = _machines_api(ctx)
-    api.sdk.gitlab.runners.pause(runner_id)
-    click.echo(f"Paused runner {runner_id}")
+def runner_pause(ctx, target):
+    """Stop giving a runner NEW jobs (reversible with `resume`).
+
+    The job it is running goes on, and the droplet stays up. Waiting jobs go to your other runners. A machine id (see
+    `machines`) pauses the whole machine, in every group it serves; a number pauses that one registration.
+    """
+    _set_paused(ctx, target, True)
 
 
 @runner_group.command("resume")
-@click.argument("runner_id", type=int)
+@click.argument("target", metavar="MACHINE_ID|RUNNER_ID")
 @click.pass_context
-def runner_resume(ctx, runner_id):
-    """Let a paused runner take jobs again."""
-    api, base = _machines_api(ctx)
-    api.sdk.gitlab.runners.resume(runner_id)
-    click.echo(f"Resumed runner {runner_id}")
+def runner_resume(ctx, target):
+    """Let a paused machine, or one runner registration, take jobs again."""
+    _set_paused(ctx, target, False)
+
+
+@runner_group.command("inspect")
+@click.argument("machine_id")
+@click.option("--json", "as_json", is_flag=True, help="Print the raw JSON.")
+@click.pass_context
+def runner_inspect(ctx, machine_id, as_json):
+    """What fills a runner machine's disk, and what it is doing. Changes nothing."""
+    api, _ = _machines_api(ctx)
+    m = api.sdk.gitlab.runner_machines.inspect(machine_id) or {}
+    if as_json:
+        click.echo(json.dumps(m, indent=2))
+        return
+    guard = m.get("guard") or {}
+    cleaning = "running" if m.get("cleaning") else "requested" if guard.get("clean_now") else "no"
+    click.echo(_machine_line(m))
+    click.echo(f"disk {m.get('disk_pct')}%   job running: {'yes' if m.get('job_running') else 'no'}   "
+               f"cleaning: {cleaning}   last cleaned: {guard.get('pruned_at') or 'never'}")
+    for r in m.get("registrations") or []:
+        state = {True: "paused", False: "active"}.get(r.get("paused"), "unknown")
+        click.echo(f"  {r['id']!s:10s} {(r.get('description') or '-')[:36]:36s} {state}")
+    for name, text in (m.get("usage") or {}).items():
+        if text:
+            click.echo(f"\n{name}\n" + "\n".join(f"  {line}" for line in text.splitlines()))
+
+
+@runner_group.command("clean")
+@click.argument("machine_id")
+@click.pass_context
+def runner_clean(ctx, machine_id):
+    """Free a runner machine's disk now.
+
+    operations.do pauses the machine, lets its running job end, removes what nothing uses (images older than 6
+    hours, stopped containers, unnamed volumes, build cache over its limit) and resumes it. Starts within a minute;
+    follow it with `inspect`. A machine you paused yourself stays paused.
+    """
+    api, _ = _machines_api(ctx)
+    m = api.sdk.gitlab.runner_machines.clean(machine_id) or {}
+    click.echo(f"Cleaning {m.get('name') or machine_id} starts within a minute. "
+               f"Follow it: operationsdo gitlab runner inspect {machine_id}")
 
 
 @runner_group.command("rm")

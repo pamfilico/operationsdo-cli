@@ -28,7 +28,7 @@ OPERATIONS_API_URL=http://localhost:7010
 
 COMMANDS = {"status", "install", "register", "use", "remove", "configure", "reclaim", "cache",
             "setup", "machines", "spawn", "settings", "apply", "resize", "sizes", "rm-machine",
-            "list", "pause", "resume", "rm", "attach"}
+            "list", "pause", "resume", "rm", "attach", "inspect", "clean"}
 
 
 @pytest.fixture
@@ -190,6 +190,15 @@ def test_pause_resume_and_rm_a_runner_record(rc, ops_api):
     assert ("POST", "/gitlab/clients/widgets/runners/7/resume", None) in ops_api.calls
     assert ("DELETE", "/gitlab/clients/widgets/runners/7", None) in ops_api.calls
     assert "Deleted runner 7" in result.output
+
+
+def test_a_machine_id_pauses_resumes_cleans_and_inspects_the_whole_machine(rc, ops_api):
+    base = "/gitlab/clients/widgets/runner-machines/m-1"
+    for args, method, path in ((("pause", "m-1"), "POST", "pause"), (("resume", "m-1"), "POST", "resume"),
+                               (("clean", "m-1"), "POST", "prune"), (("inspect", "m-1"), "GET", "inspect")):
+        result = _run(rc, *args)
+        assert result.exit_code == 0, result.output
+        assert (method, f"{base}/{path}", None) in ops_api.calls
 
 
 def test_attach_registers_a_machine_for_the_rc_clients_group(rc, ops_api):
