@@ -79,9 +79,8 @@ def test_tenant_rollout_locks_installs_edge_and_prunes_only_its_own_tags():
     # never the host-wide prunes
     assert "image prune -a" not in all_ and "volume prune" not in all_
     prune = next(c for c in box.commands if "docker rmi" in c)
-    assert "registry\\\\.gitlab\\\\.com/pamfilico/landingpage/landingpage/" in prune or \
-           "registry\\.gitlab\\.com/pamfilico/landingpage/landingpage/" in prune
-    assert "new2" in prune and "old1" in prune
+    assert "PREFIX=registry.gitlab.com/pamfilico/landingpage/landingpage/" in prune and "flock" in prune
+    assert "docker image prune" not in all_     # untagged leftovers may be a neighbour's
 
 
 def test_a_refused_edge_site_stops_the_release_before_any_container_changes():
@@ -93,7 +92,7 @@ def test_a_refused_edge_site_stops_the_release_before_any_container_changes():
 
 def test_the_box_guards_itself_even_when_the_rc_forgets_HOST():
     box = Box(host_json={"host": "pamfilico", "tenants": ["landingpage"]})
-    rollout.prune_disk(box, SOLO, keep=["t1"])
+    rollout.prune_disk(box, SOLO)
     assert "image prune -a" not in box.joined()
     with pytest.raises(click.ClickException, match="shared host 'pamfilico'"):
         tenancy.refuse_host_owned("harden", SOLO, box)
@@ -102,7 +101,7 @@ def test_the_box_guards_itself_even_when_the_rc_forgets_HOST():
 def test_a_single_app_droplet_keeps_the_old_behaviour():
     box = Box()
     rollout.run(box, SOLO, tag="new2")
-    assert "docker image prune -a" in box.joined()
+    assert "docker image prune -f" in box.joined() and "PREFIX=''" in box.joined()
     assert "flock" not in box.joined()
 
 

@@ -144,24 +144,6 @@ def docker_env(config) -> str:
     return f"DOCKER_CONFIG={docker_config_dir(config)} " if rc_host(config) else ""
 
 
-def prune_own_images_cmd(config, keep: list[str]) -> str | None:
-    """Remove this tenant's image tags except ``keep``; ``None`` when it cannot tell which are its own.
-
-    Only images under ``REGISTRY_IMAGE/`` (the tenant's registry path) are candidates, and plain
-    ``docker rmi`` (no ``-f``) refuses anything a container still uses.
-    """
-    repo = str(config.get("REGISTRY_IMAGE") or "").strip().rstrip("/")
-    if not repo:
-        return None
-    keep_re = "|".join(re.escape(k) for k in keep if k) or "^$"
-    return (
-        "docker images --format '{{.Repository}}:{{.Tag}}' "
-        f"| grep -E {shlex.quote('^' + re.escape(repo) + '/')} "
-        f"| grep -vE {shlex.quote(':(' + keep_re + ')$')} "
-        "| xargs -r docker rmi >/dev/null 2>&1; true"
-    )
-
-
 def edge_install_cmd(config) -> str | None:
     """Install this tenant's ``EDGE_SITE`` into the host edge, validate, reload; restore on failure.
 

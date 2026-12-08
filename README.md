@@ -74,7 +74,7 @@ Commands are grouped by what they act on: `operationsdo <namespace> <command>`. 
 
 | Namespace | Acts on | Commands |
 |---|---|---|
-| `droplet` | the rc's droplet, and droplets account-wide | verify, ping, status, capacity, ssh, exec, logs, setup, setup-key, harden, scan, block-ip, ssh-password, rotate-key, registry-login, check-docker, certs, find-certs, cleanup, preflight · list, sizes, create, destroy, reap |
+| `droplet` | the rc's droplet, and droplets account-wide | verify, ping, status, capacity, ssh, exec, logs, setup, setup-key, harden, scan, block-ip, ssh-password, rotate-key, registry-login, check-docker, certs, find-certs, reclaim, cleanup, preflight · list, sizes, create, destroy, reap |
 | `stack` | the app's compose stack on that droplet | deploy, restart, start, sync, upload-env, rollback, release, build-push, transfer-images, rotate-env |
 | `do` | DigitalOcean account resources | machines, snapshots, databases, redis, spaces, dns, apps, appspec |
 | `gitlab` | the project's GitLab side, through operations.do (no GitLab token in the rc) | status, health, vars, pipelines, mrs, branches, runner, pages, webhook, deploy-tokens, connectors, bind, unbind, clients, adopt, ci-vars, upsert-var, compare-var, mask-vars, protect-branch, schedule-security, check-repo, init |
@@ -589,17 +589,15 @@ Two operational safeguards ship with `--rollout` (both tunable in the rc):
   returns. The remote `docker compose up` is wrapped in `timeout` so that becomes
   a bounded non-zero exit (124) the rollout acts on. Budget = `--wait-timeout` +
   900 s of pull headroom; override with `COMPOSE_UP_TIMEOUT_SECONDS`.
-- **Disk is reclaimed after a healthy release.** Every registry deploy pulls
-  fresh ~GB images and orphans the previous versions; over many deploys `/`
-  creeps to 100% and the *next* `compose up` hangs on `no space left on device`
-  (the #1 cause of a wedged deploy). Once a release is proven healthy and
-  recorded as last-known-good, `operationsdo` runs
-  `docker image prune -a -f --filter until=${IMAGE_PRUNE_UNTIL:-72h}` +
-  `docker volume prune -f` — the `until` keeps recent tags so a rollback still
-  has something to restore. It runs on the **success path only** (never
-  mid-rollback) and **inside the deploy, not as a host cron** (a host crontab
-  entry trips `operationsdo droplet scan`'s tampering tripwire). Set `DISABLE_IMAGE_PRUNE=1` to
-  skip. Best-effort: a prune failure is a warning, never a failed deploy.
+- **Disk is reclaimed before the pull and after a healthy release.** Every
+  registry deploy leaves the previous images behind. `operationsdo` keeps, per
+  image, whatever a container uses plus the newest other version (the release
+  before), and removes the rest; volumes are not touched. If less than
+  `ROLLOUT_MIN_FREE_GB` (default 2) is free after that, the release is refused
+  before anything changes. It runs **inside the deploy, not as a host cron** (a
+  host crontab entry trips `operationsdo droplet scan`'s tampering tripwire).
+  `DISABLE_IMAGE_PRUNE=1` skips it. By hand: `operationsdo droplet reclaim`
+  (`--list` shows what would go).
 
 ```bash
 operationsdo -c $RC -t production stack deploy --registry --rollout --tag "$CI_COMMIT_SHA"

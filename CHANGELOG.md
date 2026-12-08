@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.65.0 (2026-12-08)
+
+### Fixed
+- `stack deploy --rollout`: a full disk no longer blocks its own clean-up. Old images are removed BEFORE the new ones
+  are downloaded, and again after a healthy release.
+- Old images are kept by number, not by age: whatever a container uses plus, per image, the newest other version.
+  Before, every release of the last 72 hours stayed, however many there were. `IMAGE_PRUNE_UNTIL` is no longer read.
+- A release the disk cannot hold stops at once and says so, instead of retrying the download for minutes. It needs
+  2 GB free after the clean-up (`ROLLOUT_MIN_FREE_GB`).
+- A rollout no longer runs `docker volume prune`.
+
+### Added
+- `droplet reclaim` does the same clean-up by hand, with everything running; `--list` only shows what would go.
+
 ## 0.64.0 (2026-12-08)
 
 ### Added

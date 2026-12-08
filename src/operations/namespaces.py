@@ -48,6 +48,7 @@ NAMESPACES: dict[str, list[tuple[str, str]]] = {
         ("check-docker", "check-docker"),
         ("certs", "certs"),
         ("find-certs", "find-certs"),
+        ("reclaim", "reclaim"),
         ("cleanup", "cleanup"),
         ("preflight", "preflight"),
     ],

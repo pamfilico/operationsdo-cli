@@ -44,7 +44,7 @@ from __future__ import annotations
 import click
 import requests
 
-from operations import tenancy
+from operations import disk, tenancy
 from operations.commands import sync
 from operations.compose_helpers import pubsub_worker_scale_flag
 from operations.deploy_timing import phase as timing_phase
@@ -56,6 +56,9 @@ LAST_GOOD_FILE = ".ops-last-good-tag"
 
 #: Default seconds to wait for containers to report healthy.
 DEFAULT_WAIT_TIMEOUT = 180
+
+#: Free disk (GB) a release needs after the clean-up, or it is refused before anything changes.
+DEFAULT_MIN_FREE_GB = 2
 
 
 # ── state on the droplet ────────────────────────────────────────────────────────
@@ -150,6 +153,9 @@ def compose_up_no_wait(ssh, config, tag: str, *, registry: bool) -> int:
 #: compose_up_wait's exit code when an image could not be pulled (nothing was recreated).
 PULL_FAILED = 3
 
+#: … and when the pull stopped because the disk is full (28 = ENOSPC). Not retried: it would fail the same way.
+DISK_FULL = 28
+
 
 def pull_images_sequentially(ssh, config, tag: str, *, timeout_s: int) -> int:
     """Pull each DISTINCT image of the compose file once, one at a time, before ``up``.
@@ -176,7 +182,8 @@ def pull_images_sequentially(ssh, config, tag: str, *, timeout_s: int) -> int:
     cmd = (
         f"set -o pipefail; {export}imgs=$({list_images} | sort -u) || exit 1; "
         f"timeout -k 30 {int(timeout_s)} sh -c 'for i in \"$@\"; do "
-        f"s=$(date +%s); n=0; until docker pull -q \"$i\" >/dev/null; do n=$((n+1)); "
+        f"s=$(date +%s); n=0; until e=$(docker pull -q \"$i\" 2>&1 >/dev/null); do echo \"$e\"; "
+        f"case \"$e\" in *\"no space left on device\"*) exit {DISK_FULL};; esac; n=$((n+1)); "
         f"[ $n -ge {sync.CRED_RETRIES} ] && exit 1; echo \"retrying $i in {sync.CRED_RETRY_SLEEP}s\"; "
         f"sleep {sync.CRED_RETRY_SLEEP}; done; "
         f"echo \"pulled $i in $(( $(date +%s) - s ))s\"; done' _ $imgs"
@@ -205,6 +212,8 @@ def compose_up_wait(ssh, config, tag: str, *, registry: bool, wait_timeout: int)
         code = pull_images_sequentially(ssh, config, tag, timeout_s=up_timeout)
         if code == 124 or code == 137:   # timeout fired (137: killed by -k)
             return 124
+        if code == DISK_FULL:
+            return DISK_FULL
         if code != 0:
             return PULL_FAILED
     pull = "--pull never" if registry else ""
@@ -223,43 +232,56 @@ def compose_up_wait(ssh, config, tag: str, *, registry: bool, wait_timeout: int)
     return exit_code
 
 
-def prune_disk(ssh, config, *, keep: list[str] | None = None) -> None:
-    """Reclaim disk AFTER a healthy release — the durable fix for the #1 cause of a wedged deploy.
+def reclaim(ssh, config) -> float | None:
+    """Remove old image versions (:mod:`operations.disk`); return the GB free afterwards, ``None`` if unknown.
 
-    Every registry deploy pulls fresh ~GB images and leaves the previous versions behind as unused
-    images; over many deploys ``/`` creeps to 100% and the next ``docker compose up`` can't write
-    new layers and hangs (``no space left on device``). So once a release is proven healthy and
-    recorded as last-known-good, drop image versions unused for longer than ``IMAGE_PRUNE_UNTIL``
-    (default ``72h`` — recent tags are kept so ``--rollout`` can still roll back) plus unused
-    volumes. Best-effort: a prune failure is a warning, never a failed deploy. Set
-    ``DISABLE_IMAGE_PRUNE=1`` in the rc to skip.
-
-    Runs on the SUCCESS path only (never mid-rollback), and NOT as a host cron — a host crontab entry
-    trips ``operationsdo droplet scan``'s tampering tripwire; keeping it inside the deploy keeps the box scan-clean.
+    On a shared host only this tenant's images are candidates, under the host-wide lock. Never fails a deploy.
     """
-    if str(config.get("DISABLE_IMAGE_PRUNE", "")).strip().lower() in ("1", "true", "yes"):
-        return
-    if tenancy.is_shared(ssh, config):
-        # Neighbours' images and every volume are not ours to remove: only this tenant's old tags.
-        cmd = tenancy.prune_own_images_cmd(config, keep or [])
-        if cmd is None:
+    prefix = ""
+    shared = tenancy.is_shared(ssh, config)
+    if shared:
+        prefix = str(config.get("REGISTRY_IMAGE") or "").strip().rstrip("/")
+        if not prefix:
             click.echo("Reclaiming disk skipped: shared host and no REGISTRY_IMAGE to tell our images apart")
-            return
-        click.echo(f"Reclaiming disk: this tenant's old image tags (keeping {', '.join(k for k in (keep or []) if k)})")
-        code, _, err = ssh.run(tenancy.locked(f"{cmd}; df -h / | tail -1", config), stream=True)
+            return None
+        prefix += "/"
+    cmd = disk.reclaim_cmd(prefix)
+    code, out, _ = ssh.run(tenancy.locked(cmd, config) if shared else cmd, stream=False)
+    free = disk.free_gb(out)
+    if code != 0 or free is None:
         if code != 0:
-            click.echo(f"  ⚠ disk reclaim exited {code} (non-fatal): {err}", err=True)
+            click.echo(f"  ⚠ disk reclaim exited {code} (non-fatal)", err=True)
+        return None
+    click.echo(f"Disk: old image versions removed, {free[0]:.1f} GB free before, {free[1]:.1f} GB now")
+    return free[1]
+
+
+def prune_disk(ssh, config) -> None:
+    """Reclaim disk around a release: BEFORE the pull, so a full disk cannot block its own clean-up, and after a
+    healthy one, which leaves the new release and the one before it.
+
+    Inside the deploy, NOT a host cron: a host crontab entry trips ``operationsdo droplet scan``'s tampering
+    tripwire. ``DISABLE_IMAGE_PRUNE=1`` in the rc skips it.
+    """
+    if not _truthy(config.get("DISABLE_IMAGE_PRUNE")):
+        reclaim(ssh, config)
+
+
+def make_room(ssh, config) -> None:
+    """Clean before the pull and refuse a release the disk cannot hold, while nothing has changed yet."""
+    if _truthy(config.get("DISABLE_IMAGE_PRUNE")):
         return
-    until = (config.get("IMAGE_PRUNE_UNTIL") or "72h").strip()
-    click.echo(f"Reclaiming disk: docker image prune (unused > {until}) + unused volumes")
-    code, _, err = ssh.run(
-        f"docker image prune -a -f --filter until={until} >/dev/null 2>&1; "
-        f"docker volume prune -f >/dev/null 2>&1; "
-        f"df -h / | tail -1",
-        stream=True,
-    )
-    if code != 0:
-        click.echo(f"  ⚠ disk reclaim exited {code} (non-fatal): {err}", err=True)
+    free = reclaim(ssh, config)
+    try:
+        need = float(str(config.get("ROLLOUT_MIN_FREE_GB") or DEFAULT_MIN_FREE_GB))
+    except ValueError:
+        need = DEFAULT_MIN_FREE_GB
+    if free is not None and free < need:
+        raise click.ClickException(
+            f"The droplet's disk is full: {free:.1f} GB free after removing old images, a release needs {need:g} GB "
+            "(ROLLOUT_MIN_FREE_GB). Nothing was changed; the site keeps running its current release. "
+            "See what uses it with `operationsdo droplet status`."
+        )
 
 
 def failing_health_urls(config) -> list[str]:
@@ -352,10 +374,13 @@ def run(
             return [
                 f"image pull or compose up timed out after {compose_up_timeout(config, wait_timeout)}s — "
                 "a pull wedged (slow registry or a full disk that can't accept new layers). Check "
-                "`df -h /` on the droplet; `docker image prune -a -f` if full."
+                "`df -h /` on the droplet; `operationsdo droplet reclaim` if full."
             ]
+        if code == DISK_FULL:
+            return ["the droplet's disk is full, the new images do not fit — nothing was recreated; the running "
+                    "stack is untouched. See what uses it: `operationsdo droplet status`"]
         if code == PULL_FAILED:
-            return ["an image could not be pulled (registry auth, a missing tag, or a full disk) — "
+            return ["an image could not be pulled (registry auth or a missing tag) — "
                     "nothing was recreated; the running stack is untouched"]
         if code != 0:
             return [f"compose up --wait exited {code} (containers never became healthy)"]
@@ -364,12 +389,15 @@ def run(
         bad = failing_health_urls(config)
         return [f"health URL not serving: {b}" for b in bad]
 
+    if registry:
+        make_room(ssh, config)
+
     with timing_phase("rollout_deploy", category="network"):
         problems = _attempt(tag)
 
     if not problems:
         write_last_good(ssh, config, tag)
-        prune_disk(ssh, config, keep=[tag, last_good or "", "latest"])
+        prune_disk(ssh, config)
         reload_edge(ssh, config, registry=registry)
         click.echo(f"\n✓ Release {tag} is healthy and recorded as last-known-good.")
         return

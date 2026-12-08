@@ -142,27 +142,73 @@ def test_compose_up_timeout_is_configurable():
     assert rollout.compose_up_timeout({"COMPOSE_UP_TIMEOUT_SECONDS": "bad"}, 180) == 180 + 900
 
 
-def test_success_prunes_disk(monkeypatch):
+def _reclaims(ssh):
+    return [i for i, c in enumerate(ssh.commands) if "docker rmi" in c]
+
+
+class _Disk(FakeSSH):
+    """Answers the clean-up with this much free disk (GB)."""
+
+    def __init__(self, free, **kw):
+        super().__init__(**kw)
+        self.free = free
+
+    def run(self, cmd, stream=False):
+        if "docker rmi" in cmd:
+            self.commands.append(cmd)
+            return 0, f"free_kb=1000:{int(self.free * 1024 ** 2)}\r\n", ""
+        return super().run(cmd, stream)
+
+
+def test_old_images_go_before_the_pull_and_after_a_healthy_release(monkeypatch):
     _no_http(monkeypatch)
-    ssh = FakeSSH(last_good="old111", up_results=[0])
+    ssh = _Disk(20, last_good="old111", up_results=[0])
     rollout.run(ssh, CONFIG, tag="new222", wait_timeout=10)
-    assert any("docker image prune -a -f --filter until=72h" in c for c in ssh.commands)
+    pull = next(i for i, c in enumerate(ssh.commands) if "config --images" in c)
+    up = next(i for i, c in enumerate(ssh.commands) if " up -d " in c)
+    before, after = _reclaims(ssh)
+    assert before < pull < up < after
+    assert not any("volume prune" in c or "prune -a" in c for c in ssh.commands)
+
+
+def test_a_full_disk_stops_the_release_before_anything_changes(monkeypatch):
+    _no_http(monkeypatch)
+    ssh = _Disk(0.6, last_good="old111")
+    with pytest.raises(click.ClickException, match="disk is full: 0.6 GB free"):
+        rollout.run(ssh, CONFIG, tag="new222", wait_timeout=10)
+    assert ssh.ups() == [] and not any("config --images" in c for c in ssh.commands)
+
+
+def test_the_space_a_release_needs_is_configurable(monkeypatch):
+    _no_http(monkeypatch)
+    ssh = _Disk(0.6, last_good="old111")
+    rollout.run(ssh, {**CONFIG, "ROLLOUT_MIN_FREE_GB": "0.5"}, tag="new222", wait_timeout=10)
+    assert len(ssh.ups()) == 1
+
+
+def test_a_pull_that_fills_the_disk_is_named_and_not_retried(monkeypatch, capsys):
+    _no_http(monkeypatch)
+    ssh = _PullFails(rollout.DISK_FULL, last_good="")
+    with pytest.raises(click.ClickException):
+        rollout.run(ssh, CONFIG, tag="new222", wait_timeout=10)
+    assert "disk is full" in capsys.readouterr().err and ssh.ups() == []
+    pull = next(c for c in ssh.commands if "config --images" in c)
+    assert f'*"no space left on device"*) exit {rollout.DISK_FULL};;' in pull
 
 
 def test_disable_image_prune_skips(monkeypatch):
     _no_http(monkeypatch)
     ssh = FakeSSH(last_good="old111", up_results=[0])
     rollout.run(ssh, {**CONFIG, "DISABLE_IMAGE_PRUNE": "1"}, tag="new222", wait_timeout=10)
-    assert not any("docker image prune" in c for c in ssh.commands)
+    assert _reclaims(ssh) == []
 
 
-def test_prune_only_on_success_not_rollback(monkeypatch):
-    # first attempt fails health, rollback succeeds → NO prune (we never reached a healthy primary)
+def test_a_failed_release_is_not_followed_by_a_second_clean_up(monkeypatch):
     _no_http(monkeypatch)
     ssh = FakeSSH(last_good="old111", up_results=[1, 0])
-    with pytest.raises(Exception):
+    with pytest.raises(click.ClickException):
         rollout.run(ssh, CONFIG, tag="new222", wait_timeout=10)
-    assert not any("docker image prune" in c for c in ssh.commands)
+    assert len(_reclaims(ssh)) == 1
 
 
 def test_rollout_never_runs_compose_down():

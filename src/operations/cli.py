@@ -5,7 +5,7 @@ from pathlib import Path
 
 import click
 
-from operations import tenancy
+from operations import disk, tenancy
 
 from operations import gitlab_access
 from operations.config import find_config, load_config, load_deployment_description, load_images, validate
@@ -256,6 +256,29 @@ def cmd_capacity(ctx, as_json, watch):
     CI/cron step. `--watch N` re-polls so you can watch a crank live.
     """
     capacity.run(ctx, as_json=as_json, watch=watch)
+
+
+@cli.command("reclaim")
+@click.option("--list", "only_list", is_flag=True, help="Only list what would be removed.")
+@click.pass_context
+def cmd_reclaim(ctx, only_list):
+    """Free the droplet's disk: remove old image versions. Nothing stops.
+
+    Keeps every image a container uses and, per image, the newest other version (the release before). Volumes are
+    not touched. `stack deploy --rollout` does the same before and after each release. On a shared host only this
+    app's images are removed.
+    """
+    config = _require_config(ctx)
+    validate(config, cleanup.REQUIRED_KEYS)
+    with _open_ssh(config, ctx.obj["dry_run"], ctx.obj["verbose"]) as ssh:
+        if only_list:
+            prefix = f"{config['REGISTRY_IMAGE'].strip().rstrip('/')}/" if config.get("REGISTRY_IMAGE") else ""
+            code, out, _ = ssh.run(disk.list_cmd(prefix if tenancy.is_shared(ssh, config) else ""), stream=False)
+            if code != 0:
+                raise click.ClickException(f"Docker did not answer on the droplet (exit {code}).")
+            click.echo(out.strip() or "Nothing to remove.")
+        elif rollout.reclaim(ssh, config) is None and not ctx.obj["dry_run"]:
+            raise click.ClickException("The disk was not cleaned.")
 
 
 @cli.command("rotate-env")
