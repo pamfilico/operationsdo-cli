@@ -178,7 +178,7 @@ def client_group():
 
     \b
     operationsdo client <client> health [--saved|--strict|--json]   is it up: machines, apps, certificates
-    operationsdo client <client> health incidents|watch|restart <machine>
+    operationsdo client <client> health incidents|watch|cleanup|restart <machine>
     operationsdo client <client>                                sub-apps with their monthly cost
     operationsdo client <client> costs [--refresh]              every resource with its cost
     operationsdo client <client> subapps [<sub-app> [apps [<app> components]]]

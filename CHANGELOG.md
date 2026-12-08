@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.66.0 (2026-12-08)
+
+### Added
+- `client <client> health cleanup <machine> --every 24` lets operations.do remove a machine's old image versions on a
+  schedule (6, 12, 24 or 168 hours), `--now` does it once, `--off` stops it. Without a machine it lists them all.
+  Only for the machines you pick, by their owner; it skips one in the middle of a deploy. Needs no SSH key.
+
 ## 0.65.0 (2026-12-08)
 
 ### Fixed

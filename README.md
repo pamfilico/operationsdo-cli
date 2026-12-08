@@ -840,6 +840,8 @@ operationsdo client shop health                   # one app: addresses, containe
 operationsdo client shop health --saved           # the last saved result, without a check
 operationsdo client mysuite health incidents      # past problems
 operationsdo client mysuite health watch --every 5 --email --to me@example.com --weekly "mon 09:00"
+operationsdo client mysuite health cleanup                  # which machines remove old image versions by themselves
+operationsdo client mysuite health cleanup box-1 --every 24 # switch it on (--off, or --now for once)
 operationsdo client mysuite health restart box-1  # DANGEROUS: every app on it goes offline for a minute or two
 ```
 

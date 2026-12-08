@@ -102,3 +102,27 @@ def test_restart_needs_the_name_and_waits_for_the_apps(monkeypatch):
     assert r.exit_code == 0, r.output
     assert "takes 3 apps offline" in r.output and "its 3 apps answer" in r.output
     assert calls[1][:3] == ("POST", f"/mysuite/live-health/machines/{IP}/restart", {"confirm": "box-1"})
+
+
+def cleaned(state="done", enabled=True, message="40 old image versions removed, 34.6 GB free."):
+    return {"enabled": enabled, "every_hours": 24, "can_edit": True,
+            "last": {"state": state, "at": "2026-12-08T10:00:00+00:00", "message": message}}
+
+
+def test_cleanup_lists_and_sets_the_schedule(monkeypatch):
+    r, calls = run(monkeypatch, "mysuite", "health", "cleanup", answers=[suite(cleanup=cleaned(enabled=False))])
+    assert r.exit_code == 0 and len(calls) == 1 and "off" in r.output and "34.6 GB free" in r.output
+    r, calls = run(monkeypatch, "mysuite", "health", "cleanup", "box-1", "--every", "24", answers=[suite(), {"cleanup": cleaned()}])
+    assert r.exit_code == 0 and "every day" in r.output
+    assert calls[1][:3] == ("PUT", f"/mysuite/live-health/machines/{IP}/cleanup", {"enabled": True, "every_hours": 24})
+    for args in (("--now",), ("box-1", "--off", "--now")):
+        r, calls = run(monkeypatch, "mysuite", "health", "cleanup", *args, answers=[])
+        assert r.exit_code == 2 and calls == []
+
+
+@pytest.mark.parametrize("state, code", [("done", 0), ("skipped", 1), ("failed", 1)])
+def test_cleanup_now_waits_for_the_result(monkeypatch, state, code):
+    r, calls = run(monkeypatch, "mysuite", "health", "cleanup", "box-1", "--now",
+                   answers=[suite(), {}, suite(cleanup=cleaned("running")), suite(cleanup=cleaned(state))])
+    assert r.exit_code == code, r.output
+    assert calls[1][:2] == ("POST", f"/mysuite/live-health/machines/{IP}/cleanup") and "34.6 GB free" in r.output

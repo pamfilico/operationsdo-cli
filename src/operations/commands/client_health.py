@@ -5,6 +5,8 @@
     operationsdo client shop health --saved               the last saved result, no check
     operationsdo client shop health incidents [--open]    past problems
     operationsdo client mysuite health watch --every 5 --no-email --weekly "mon 09:00" --to me@example.com
+    operationsdo client mysuite health cleanup            which machines remove old image versions by themselves
+    operationsdo client mysuite health cleanup box-1 --every 24 | --off | --now
     operationsdo client mysuite health restart box-1      DANGEROUS: takes every app on it offline
 
 Exit code: 0 up, 1 a problem (or a to-do, with --strict). operations.do does the checking: this needs an API
@@ -25,7 +27,7 @@ from operations.ops_api import Api
 MARK = {"up": ("✓", "green"), "attention": ("!", "yellow"), "down": ("✗", "red"), "unknown": ("?", None)}
 WORDS = {"up": "is up", "attention": "needs attention", "down": "is down", "unknown": "was not checked"}
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-ACTIONS = ("incidents", "watch", "restart")
+ACTIONS = ("incidents", "watch", "cleanup", "restart")
 WAIT_SECONDS = 15 * 60
 
 
@@ -163,6 +165,15 @@ def machines_in(result: dict) -> list[dict]:
     return [*(result.get("machines") or []), *([result["machine"]] if result.get("machine") else [])]
 
 
+def cleanup_line(m: dict) -> str:
+    c = m.get("cleanup") or {}
+    last = c.get("last")
+    often = {168: "every week", 24: "every day"}.get(c.get("every_hours"), f"every {c.get('every_hours')} hours")
+    disk = f"disk {m['disk']['percent']}%" if m.get("disk") else "disk —"
+    return (f"{m['name'][:26]:26s} {m['ip']:15s} {disk:9s} {often if c.get('enabled') else 'off':15s} "
+            + (f"{last['message']} ({when(last['at'])})" if last else "never cleaned here"))
+
+
 def register(group: click.Group, connect) -> None:
     """Add the hidden commands behind `client <client> health …`. ``connect(config, token, api_url)`` → ``Api``."""
 
@@ -228,6 +239,38 @@ def register(group: click.Group, connect) -> None:
             settings = {"enabled": False}
         result = health_of(ctx, token, api_url).watch(client_ref, **settings)
         click.echo(json.dumps(result, indent=2)) if as_json else print_watch(result)
+
+    @command("health-cleanup", click.argument("machine", required=False),
+             click.option("--every", type=click.Choice(["6", "12", "24", "168"]), help="Switch it on: hours between clean-ups."),
+             click.option("--off", is_flag=True, help="Stop the automatic clean-up."),
+             click.option("--now", is_flag=True, help="Clean once, now."))
+    def cleanup(ctx, client_ref, machine, every, off, now, token, api_url):
+        """Remove old image versions on the machines you pick. Keeps what runs and the version before; nothing stops."""
+        if (every or off or now) and not machine:
+            raise click.UsageError("Say which machine.")
+        if sum(map(bool, (every, off, now))) > 1:
+            raise click.UsageError("One of --every, --off, --now.")
+        source = health_of(ctx, token, api_url)
+        rows = [m for m in machines_in(source.latest(client_ref)) if machine in (None, m["name"], m["ip"])]
+        if not rows:
+            raise click.ClickException(f"{client_ref} has no machine {machine!r}." if machine else f"{client_ref} has no machines.")
+        if every or off:
+            settings = {"enabled": True, "every_hours": int(every)} if every else {"enabled": False}
+            rows[0]["cleanup"] = source.cleanup(client_ref, machine=rows[0]["ip"], **settings)["cleanup"]
+        if now:
+            source.clean(client_ref, machine=rows[0]["ip"])
+            click.echo("  cleaning…")
+            started = time.monotonic()
+            while time.monotonic() - started < WAIT_SECONDS:
+                time.sleep(5)
+                rows = [m for m in machines_in(source.latest(client_ref)) if m["ip"] == rows[0]["ip"]]
+                last = rows[0]["cleanup"]["last"]
+                if last["state"] != "running":
+                    click.echo(f"{mark({'done': 'up', 'skipped': 'attention'}.get(last['state'], 'down'))} {last['message']}")
+                    ctx.exit(0 if last["state"] == "done" else 1)
+            raise click.ClickException("No answer about the clean-up after 15 minutes.")
+        for m in rows:
+            click.echo(cleanup_line(m))
 
     @command("health-restart", click.argument("machine"),
              click.option("--confirm", default=None, help="The machine's name, instead of typing it."))
