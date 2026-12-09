@@ -52,3 +52,18 @@ def test_missing_names_both(tmp_path):
 def test_prod_local_without_inherit_warns(tmp_path):
     r = _results(tmp_path, "[prod-local]\nDEPLOYMENT=none\n")
     assert "[prod-local] INHERIT" in r
+
+
+def test_local_section_satisfies_the_local_run_check(tmp_path):
+    """A repo whose on-this-machine stack is [local] (data on the Mac) is not told it has nothing to run."""
+    rc_dir = tmp_path / "devops" / "operationsdo"
+    rc_dir.mkdir(parents=True)
+    body = BASE.replace("[development]", "[local]") + "[prod-local]\nINHERIT=production\nDEPLOYMENT=none\n"
+    rc = rc_dir / "demo.operationsdorc"
+    rc.write_text(body)
+    rc.chmod(0o600)
+    (rc_dir / "demo.operationsdorc.example").write_text(body)
+    checks, _ = check_local(rc, tmp_path)
+    results = {name: level for level, name, _detail in checks}
+    assert "[local]" in results and "[development]" not in results
+    assert results["[local]"] == results["[prod-local]"]

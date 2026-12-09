@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.67.0 (2026-12-09)
+
+### Changed
+- `operationsdo run --<section>` runs a section by its own name; a short flag comes from the rc: `RUN_ALIAS = dev` in
+  `[development]` makes `--dev` run it. The built-in `--dev`/`--prod`/`--stagging` spellings are now only a fallback
+  for rcs that don't declare an alias (with a one-line hint), so every existing rc keeps working.
+- The "Logs:" hint after `-d` names the section (`--development`, `--local`), not a built-in short flag.
+
+### Added
+- `[local]` is a first-class local section: `rc health` accepts it in place of `[development]`, and
+  `operationsdo app <client> <subapp> logs|evidence … --local` and `do spaces … --local` read it.
+
 ## 0.66.0 (2026-12-08)
 
 ### Added

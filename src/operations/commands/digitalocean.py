@@ -41,7 +41,10 @@ import click
 from operations.commands import logs as logs_cmd
 from operations.config import load_config
 
-TARGET_SECTIONS = {"prod": "production", "dev": "development"}
+TARGET_SECTIONS = {"prod": "production", "dev": "development", "local": "local"}
+
+#: The targets that are the local compose stack on this machine, not the droplet.
+LOCAL_TARGETS = ("dev", "local")
 
 
 # ── identity → rc ────────────────────────────────────────────────────────────────────────────────
@@ -139,7 +142,7 @@ class Target:
 
     client: str
     subapp: str
-    name: str  # "prod" | "dev"
+    name: str  # "prod" | "dev" | "local"
     rc_path: Path
     root: Path
     config: dict = field(default_factory=dict)
@@ -148,7 +151,7 @@ class Target:
 
     @property
     def is_local(self) -> bool:
-        return self.name == "dev"
+        return self.name in LOCAL_TARGETS
 
     @contextlib.contextmanager
     def shell(self, redact: bool = True):
@@ -169,10 +172,10 @@ def build_target(ctx: click.Context, target_name: str) -> Target:
     client, subapp = obj["do_client"], obj["do_subapp"]
     root = Path.cwd()
     rc_path = resolve_rc(client, subapp, root=root, rc=obj.get("do_rc"),
-                         include_examples=(target_name == "dev"))
+                         include_examples=(target_name in LOCAL_TARGETS))
     section = TARGET_SECTIONS[target_name]
     config = load_config(rc_path, section)
-    if target_name == "dev":
+    if target_name in LOCAL_TARGETS:
         # Local stack: the repo root is the deploy path; the dev compose files come from the rc.
         config.setdefault("DEPLOY_PATH", str(root))
         config["DEPLOY_PATH"] = str(root)
@@ -184,13 +187,15 @@ def build_target(ctx: click.Context, target_name: str) -> Target:
 
 
 def app_command(*args, **kwargs):
-    """Register a subcommand of `operationsdo app <client> <subapp>` with --prod/--dev."""
+    """Register a subcommand of `operationsdo app <client> <subapp>` with --prod/--dev/--local."""
 
     def decorator(fn):
         @click.option("--prod", "target_name", flag_value="prod", default=True,
                       help="The [production] section, on the droplet (default).")
         @click.option("--dev", "target_name", flag_value="dev",
                       help="The [development] section, the local compose stack.")
+        @click.option("--local", "target_name", flag_value="local",
+                      help="The [local] section, the local compose stack (data on this machine).")
         @click.pass_context
         def wrapper(ctx, target_name, **options):
             target = build_target(ctx, target_name)

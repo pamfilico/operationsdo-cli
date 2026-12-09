@@ -126,10 +126,12 @@ def check_local(rc: Path, root: Path) -> tuple[list[tuple[str, str, str]], dict]
     deploys = "production" in sections and deployment not in ("none", "inventory")
     if "production" not in sections and "app" not in sections:
         add(WARN, "[production]", "no [production] (and no [app]) — what does this rc describe?")
-    if "development" not in sections:
-        add(WARN, "[development]", "no [development]: `operationsdo run --dev` has nothing to run (ops-retire-upbuild)")
+    local_run = next((s for s in ("development", "local") if s in sections), None)
+    if local_run is None:
+        add(WARN, "[local]", "no [local] (or [development]): `operationsdo run` has nothing to run locally "
+                             "(ops-retire-upbuild)")
     else:
-        add(OK, "[development]")
+        add(OK, f"[{local_run}]")
     if deploys:
         # [prod-local] is the name in the per-app layout spec (codespec docs/deploy/app-layout.md);
         # [staging-local] is the older name and still counts.

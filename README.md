@@ -81,7 +81,7 @@ Commands are grouped by what they act on: `operationsdo <namespace> <command>`. 
 | `smtp2go` | SMTP2GO keys held by operations.do: accounts, sub-accounts, sender domains, SMTP users (read-only) | list, add, show, domains, sync, rotate, rename, activate, deactivate, remove |
 | `client` | the app's operations.do client and its API keys | list, tree, create, delete, set-parent, move, push, pull, status, keys, rotate-keys, key (grant, revoke-scope, list) |
 | `app` | one app by its operations.do identity, prod or dev | logs, containers, health, evidence, spaces |
-| `run` | the app's local stack, from an rc section | `operationsdo run --dev` · `--staging-local` · `--<section>` |
+| `run` | the app's local stack, from an rc section | `operationsdo run --<section>` (`--local`, `--prod-local`); `RUN_ALIAS` for a short flag |
 | `rc` | the `.operationsdorc` file itself | show, list, keys, health, describe, stamp |
 | `health` | is this repo's setup sound | rc, droplet (no subject: both) |
 | `doctor` | is this machine ready: tools installed, and how to install what is missing | — |
@@ -1735,7 +1735,7 @@ to this app's containers.
 >
 > ```bash
 > operationsdo run --staging-local -d --built-frontend
-> operationsdo run --dev --built-frontend=web
+> operationsdo run --local --built-frontend=web
 > operationsdo run --clean-built [--all-projects]
 > ```
 
@@ -1744,18 +1744,28 @@ with the repo's compose files. No `.env` files: the section's values are exporte
 `docker compose` process, where the compose files' `${VAR:-default}` interpolation reads them.
 
 ```bash
-operationsdo run                         # [development] (default)
-operationsdo run --dev --logs            # up detached, then follow logs (Ctrl-C leaves it running)
-operationsdo run --dev --skip-rebuild    # no teardown/build — just make sure it is up
-operationsdo run --staging-local         # [staging-local]: production values on *.local domains
-operationsdo run --dev --print-env       # what compose would see, secrets masked
-operationsdo run --dev --down            # tear down
-operationsdo run --dev -- --no-deps core-backend   # after `--`: straight to `compose up`
-operationsdo run --dev --web:backend --scraper:backend:worker   # only those services
+operationsdo run --local --logs          # [local]: the stack whose data lives on this machine
+operationsdo run --local --skip-rebuild  # no teardown/build — just make sure it is up
+operationsdo run --prod-local            # [prod-local]: local stack on the PRODUCTION databases
+operationsdo run --local --print-env     # what compose would see, secrets masked
+operationsdo run --local --down          # tear down
+operationsdo run --local -- --no-deps core-backend   # after `--`: straight to `compose up`
+operationsdo run --local --web:backend --scraper:backend:worker   # only those services
+operationsdo run                         # [development] (default when no section is named)
 ```
 
-`--dev` = `[development]`, `--prod` = `[production]`, `--stagging` = `--staging`; any other
-`--<name>` is `[<name>]`. Several rcs in `devops/operationsdo/`? `--<rc stem>` picks one
+**A section runs by its own name:** `--local` is `[local]`, `--prod-local` is `[prod-local]`. A short flag is the
+rc's choice, declared in the section itself:
+
+```ini
+[development]
+RUN_ALIAS = dev        # `--dev` runs this section too (comma or space separated for several)
+```
+
+`RUN_ALIAS` never reaches compose, may not repeat a section's name or another alias, and only counts in the
+section itself (not `[DEFAULT]`). **Older rcs keep working (≤ 0.66):** with no `RUN_ALIAS`, `--dev` still means
+`[development]`, `--prod` `[production]` and `--stagging` `[staging]` when those sections exist, and `run` prints
+the one line to add. Several rcs in `devops/operationsdo/`? `--<rc stem>` picks one
 (`--core` → `core.operationsdorc`). The rc is found by walking up from the current directory; a
 fresh clone with only the tracked `.example` can run any section that does not `INHERIT`.
 

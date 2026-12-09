@@ -97,6 +97,18 @@ def test_dev_target_uses_repo_root_and_dev_compose(repo, monkeypatch):
     assert "-f docker-compose.dev-common.yml -f docker-compose.dev-core.yml" in base
 
 
+def test_local_target_reads_the_local_section_on_this_machine(tmp_path, monkeypatch):
+    """`app <client> <subapp> logs --local` reads [local] (the stack whose data is on this machine), like --dev."""
+    d = tmp_path / "devops/operationsdo"
+    d.mkdir(parents=True)
+    (d / "core.operationsdorc").write_text(RC.replace("[development]", "[local]"))
+    monkeypatch.chdir(tmp_path)
+    ctx = click.Context(do.digitalocean_group, obj={"do_client": "trackersuite", "do_subapp": "trackerapp"})
+    t = do.build_target(ctx, "local")
+    assert t.is_local and t.config["DEPLOY_PATH"] == str(tmp_path)
+    assert "-f docker-compose.dev-common.yml -f docker-compose.dev-core.yml" in logs._compose_base(t.config, None)
+
+
 def test_health_port_rewrite_is_dev_only(repo, monkeypatch):
     monkeypatch.chdir(repo)
     ctx = click.Context(do.digitalocean_group, obj={"do_client": "trackersuite", "do_subapp": "trackerapp"})

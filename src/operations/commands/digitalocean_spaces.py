@@ -35,7 +35,7 @@ def spaces_group():
 
 
 def spaces_command(name):
-    """A `spaces` subcommand with --prod/--dev (which rc section's operations.do key to use)
+    """A `spaces` subcommand with --prod/--dev/--local (which rc section's operations.do key to use)
     and --api-url (e.g. a local operations.do, http://localhost:7010)."""
 
     def decorator(fn):
@@ -44,6 +44,8 @@ def spaces_command(name):
                       help="Use the [production] section's OPERATIONS_API_KEY (default).")
         @click.option("--dev", "target_name", flag_value="dev",
                       help="Use the [development] section's.")
+        @click.option("--local", "target_name", flag_value="local",
+                      help="Use the [local] section's.")
         @click.option("--api-url", default=None, help="Override OPERATIONS_API_URL.")
         @click.pass_context
         def wrapper(ctx, target_name, api_url, **options):

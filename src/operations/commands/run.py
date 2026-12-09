@@ -67,16 +67,13 @@ import click
 from operations.config import LOCAL_ONLY_KEYS
 from operations.commands import run_built
 
-#: Flag spellings that are not literally the section name.
-SECTION_ALIASES = {
-    "dev": "development",
-    "prod": "production",
-    "stagging": "staging",
-    "stagging-local": "staging-local",
-}
+#: A section answers to its own name (`--local` runs [local]) and, if it says so, to its aliases:
+#: ``RUN_ALIAS = dev`` in [development] makes `--dev` run it too. Nothing is hardcoded: the rc decides.
+RUN_ALIAS_KEY = "RUN_ALIAS"
 
-#: The short flag a section is printed with in hints.
-FLAG_FOR = {"development": "dev", "production": "prod"}
+#: The spellings `run` understood before RUN_ALIAS (≤ 0.66). Still honoured, so no rc breaks, but only for an
+#: alias the rc does not declare itself and only when the section exists; `run` then says to add RUN_ALIAS.
+LEGACY_ALIASES = {"dev": "development", "prod": "production", "stagging": "staging", "stagging-local": "staging-local"}
 
 #: Sections that describe the rc, not an environment — never runnable.
 NON_RUN_SECTIONS = {"images", "app", "security", "runner", "queue", "cache", "deployment_description"}
@@ -91,6 +88,9 @@ DEVMAIL_SUFFIX = "_dev_mail"
 
 #: ``RUN_GROUP_CORE = backend frontend worker=backend-worker`` — what ``--core[:part]`` selects.
 RUN_GROUP_PREFIX = "RUN_GROUP_"
+
+#: Keys that steer `run` itself and never reach compose.
+RUN_CONTROL_PREFIXES = (RUN_GROUP_PREFIX, RUN_ALIAS_KEY)
 
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _SECRET_KEY = re.compile(r"SECRET|PASSWORD|PASSWD|TOKEN|API_KEY|_KEY$|_B64$|URI|DSN|URL$", re.I)
@@ -125,6 +125,31 @@ def _clean(value: str) -> str:
 def runnable_sections(path: Path) -> list[str]:
     return [s for s in _parser(path).sections() if s not in NON_RUN_SECTIONS and not s.startswith("storybook")
             and not s.startswith("rotation")]
+
+
+def section_aliases(path: Path) -> dict[str, str]:
+    """alias → section, from each runnable section's own ``RUN_ALIAS`` (comma or space separated).
+
+    An alias may not be another section's name or another section's alias: the flag would be ambiguous."""
+    own = _parser(path, without_defaults=True)
+    sections = runnable_sections(path)
+    aliases: dict[str, str] = {}
+    for section in sections:
+        if section not in own:
+            continue
+        for alias in own[section].get(RUN_ALIAS_KEY, "").replace(",", " ").split():
+            if alias in sections or alias in aliases:
+                raise click.UsageError(
+                    f"{path.name}: RUN_ALIAS {alias!r} in [{section}] is already "
+                    f"{'a section' if alias in sections else f'the alias of [{aliases[alias]}]'}.")
+            aliases[alias] = section
+    return aliases
+
+
+def legacy_aliases(declared: dict[str, str], sections: list[str]) -> dict[str, str]:
+    """The ≤ 0.66 spellings this rc still gets: not declared by it, not a section of its own, target present."""
+    return {a: s for a, s in LEGACY_ALIASES.items()
+            if a not in declared and a not in sections and s in sections and s not in declared.values()}
 
 
 def section_values(path: Path, name: str) -> dict[str, str]:
@@ -333,19 +358,19 @@ def resolve(rc: Path, section: str, *, is_example: bool, port_suffix: str = "") 
         prod_domain = base.get("APP_DOMAIN", "")
         for key, value in base.items():
             # DROPLET_* describe the host (DROPLET_SSH_KEY_B64 is its private key): never local env.
-            if key in LOCAL_ONLY_KEYS or key in own or key.startswith(("DROPLET_", RUN_GROUP_PREFIX)):
+            if key in LOCAL_ONLY_KEYS or key in own or key.startswith(("DROPLET_", *RUN_CONTROL_PREFIXES)):
                 continue
             new = rewrite_domain(value, prod_domain, local_domain, port_suffix)
             if new != value:
                 rewritten.append(key)
             env[key] = new
     for key, value in raw.items():
-        if key.startswith(RUN_GROUP_PREFIX):
+        if key.startswith(RUN_CONTROL_PREFIXES):
             continue
         if key not in LOCAL_ONLY_KEYS and (key in own or key not in env):
             env[key] = value
     env["LOCAL_PORT_SUFFIX"] = port_suffix
-    env = expand(env, {k for k in own if not k.startswith(RUN_GROUP_PREFIX)} - LOCAL_ONLY_KEYS)
+    env = expand(env, {k for k in own if not k.startswith(RUN_CONTROL_PREFIXES)} - LOCAL_ONLY_KEYS)
 
     if source_section == "production" and env.get("AUTO_MIGRATE", "0") != "0":
         notes.append("AUTO_MIGRATE forced to 0 — migrations against production are an operator action (make migrate-prod).")
@@ -571,26 +596,30 @@ def parse_flags(args: list[str]) -> tuple[list[str], list[str]]:
     return [a[2:] for a in names], passthrough
 
 
-def split_names(names: list[str], rc_stems: set[str]) -> tuple[str | None, str | None]:
-    """→ (app/rc stem, section). App flags are matched first, then sections (after aliases)."""
+def split_names(names: list[str], rc_stems: set[str],
+                aliases: dict[str, str] | None = None) -> tuple[str | None, str | None]:
+    """→ (app/rc stem, section). App flags are matched first, then sections (the rc's RUN_ALIAS applied)."""
+    aliases = aliases or {}
     app = next((n for n in names if n in rc_stems), None)
     rest = [n for n in names if n != app]
     if len(rest) > 1:
         raise click.UsageError(f"One section per run, got: {', '.join('--' + n for n in rest)}.")
-    section = SECTION_ALIASES.get(rest[0], rest[0]) if rest else None
+    section = aliases.get(rest[0], rest[0]) if rest else None
     return app, section
 
 
-def split_selection(names: list[str], rc_stems: set[str], sections: list[str]) -> tuple[str | None, str | None, list[str]]:
+def split_selection(names: list[str], rc_stems: set[str], sections: list[str],
+                    aliases: dict[str, str] | None = None) -> tuple[str | None, str | None, list[str]]:
     """→ (rc stem, section, selections). ``a:b`` is always a selection; a bare name is an rc stem, then a
-    runnable section (aliases applied), else a group selection."""
+    runnable section (the rc's RUN_ALIAS applied), else a group selection."""
+    aliases = aliases or {}
     app = next((n for n in names if ":" not in n and n in rc_stems), None)
     rest = [n for n in names if n != app]
-    found = [n for n in rest if ":" not in n and SECTION_ALIASES.get(n, n) in sections]
+    found = [n for n in rest if ":" not in n and aliases.get(n, n) in sections]
     selections = [n for n in rest if n not in found]
     if len(found) > 1:
         raise click.UsageError(f"One section per run, got: {', '.join('--' + n for n in found)}.")
-    return app, (SECTION_ALIASES.get(found[0], found[0]) if found else None), selections
+    return app, (aliases.get(found[0], found[0]) if found else None), selections
 
 
 def run_groups(control: dict[str, str], services: list[str], wanted: set[str]) -> dict[str, list[tuple[str, str]]]:
@@ -679,7 +708,9 @@ class _RunCommand(click.Command):
 @click.pass_context
 def run_cmd(ctx, logs, detach, skip_rebuild, down, print_env, no_hosts, built_flag, built_only, clean_built,
             all_projects, args):
-    """Run the app locally from an rc section: operationsdo run --dev | --staging-local | --<section>.
+    """Run the app locally from an rc section: operationsdo run --<section> (--local, --prod-local, …).
+
+    A section runs by its own name; `RUN_ALIAS = dev` in a section also lets `--dev` run it.
 
     No .env files: the section's COMPOSE_FILE says what to run, its
     values reach compose through the environment (nothing on disk), APP_DOMAIN's names are added to
@@ -699,13 +730,20 @@ def run_cmd(ctx, logs, detach, skip_rebuild, down, print_env, no_hosts, built_fl
     stems = {_stem(p) for p in real + examples}
     app = next((n for n in names if ":" not in n and n in stems), None)
     rc, is_example = choose_rc(obj.get("config_path"), app, Path.cwd())
-    _, section, selections = split_selection(names, stems, runnable_sections(rc))
+    declared = section_aliases(rc)
+    legacy = legacy_aliases(declared, runnable_sections(rc))
+    _, section, selections = split_selection(names, stems, runnable_sections(rc), {**legacy, **declared})
+    used_legacy = next((n for n in names if n in legacy and legacy[n] == section), None)
+    if used_legacy:
+        click.echo(f"note: --{used_legacy} works for now; add `RUN_ALIAS = {used_legacy}` to [{section}] in "
+                   f"{rc.name} (or run --{section}).", err=True)
     section = section or "development"
     if section not in runnable_sections(rc):
         raise click.UsageError(
             f"{rc.name} has no [{section}] section. Runnable: "
             f"{', '.join('--' + s for s in runnable_sections(rc))}. "
-            f"(`--dev` = [development]; see the ops-run-sections skill to add one.)")
+            f"(A section runs by its own name; `RUN_ALIAS = <short>` in it adds a short flag. "
+            f"See the ops-run-sections skill to add one.)")
 
     plan = resolve(rc, section, is_example=is_example)
     compose = Compose(plan, dry_run=dry_run)
@@ -813,7 +851,7 @@ def run_cmd(ctx, logs, detach, skip_rebuild, down, print_env, no_hosts, built_fl
             pass
     elif detach or skip_rebuild:
         compose.run("up", "-d", *build, *passthrough)
-        again = "".join(f" --{n}" for n in [*([app] if app else []), FLAG_FOR.get(section, section), *selections])
+        again = "".join(f" --{n}" for n in [*([app] if app else []), section, *selections])
         click.echo(f"Up (detached). Logs: operationsdo run{again} --skip-rebuild --logs")
     else:
         try:

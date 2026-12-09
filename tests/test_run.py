@@ -136,14 +136,32 @@ def test_hosts_refuse_real_domains():
 
 
 def test_parse_flags_and_aliases():
-    names, rest = parse_flags(["--core", "--stagging", "--", "--no-deps", "core-backend"])
+    names, rest = parse_flags(["--core", "--staging", "--", "--no-deps", "core-backend"])
     assert rest == ["--no-deps", "core-backend"]
     assert split_names(names, {"core"}) == ("core", "staging")
-    assert split_names(["dev"], {"core"}) == (None, "development")
+    # no alias is built in: `--dev` is a section only if the rc says RUN_ALIAS = dev
+    assert split_names(["dev"], {"core"}) == (None, "dev")
+    assert split_names(["dev"], {"core"}, {"dev": "development"}) == (None, "development")
     with pytest.raises(click.UsageError):
         parse_flags(["core-backend"])
     with pytest.raises(click.UsageError):
         split_names(["dev", "staging-local"], set())
+
+
+def test_run_alias_comes_from_the_rc(tmp_path):
+    from operations.commands.run import section_aliases
+    rc_file = tmp_path / "x.operationsdorc"
+    rc_file.write_text("[DEFAULT]\nRUN_ALIAS = nope\n[development]\nRUN_ALIAS = dev, d\n[local]\n[prod-local]\n")
+    # [DEFAULT]'s RUN_ALIAS is not every section's alias; only a section's own counts
+    assert section_aliases(rc_file) == {"dev": "development", "d": "development"}
+
+
+def test_run_alias_may_not_shadow_a_section(tmp_path):
+    from operations.commands.run import section_aliases
+    rc_file = tmp_path / "x.operationsdorc"
+    rc_file.write_text("[development]\nRUN_ALIAS = local\n[local]\n")
+    with pytest.raises(click.UsageError, match="already a section"):
+        section_aliases(rc_file)
 
 
 def test_choose_rc_prefers_real_over_example_and_walks_up(repo):
@@ -272,3 +290,15 @@ def test_a_section_that_sets_a_default_key_again_keeps_its_own_value_over_the_in
     assert plan.env["DATABASE_URI"] == "postgresql://shop:shop@shop-postgres:5432/shop_local"
     assert plan.env["ADMIN_USERNAME"] == "theadmin"  # still inherited
     assert plan.env["SHARED"] == "from-default"
+
+
+def test_legacy_spellings_still_work_when_the_rc_does_not_declare_them():
+    """Backwards compatible with ≤ 0.66: an rc with no RUN_ALIAS still answers to --dev and --prod."""
+    from operations.commands.run import legacy_aliases
+    sections = ["development", "production", "local"]
+    assert legacy_aliases({}, sections) == {"dev": "development", "prod": "production"}
+    # an rc that declares its own `dev` (or aliases [development] otherwise) gets no built-in one
+    assert "dev" not in legacy_aliases({"dev": "local"}, sections)
+    assert "dev" not in legacy_aliases({"d": "development"}, sections)
+    # no [development] → no --dev (financials after the rename to [local])
+    assert "dev" not in legacy_aliases({}, ["local", "prod-local"])

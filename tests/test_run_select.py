@@ -14,6 +14,7 @@ SERVICES = ["caddy", "redis", "backend", "frontend", "backend-worker", "core-job
 
 RC = """\
 [development]
+RUN_ALIAS = dev
 DEPLOYMENT=none
 COMPOSE_FILE=compose/dev.yml
 APP_DOMAIN=shopapp.local
@@ -34,11 +35,12 @@ def test_bare_names_are_rc_then_section_then_group():
     sections = ["development", "staging-local"]
     assert split_selection(["suite", "staging-local", "core:backend", "scraper"], {"suite"}, sections) == \
         ("suite", "staging-local", ["core:backend", "scraper"])
-    assert split_selection(["dev"], set(), sections) == (None, "development", [])
+    assert split_selection(["dev"], set(), sections, {"dev": "development"}) == (None, "development", [])
+    assert split_selection(["local"], set(), [*sections, "local"]) == (None, "local", [])
     # a colon is always a selection, even when its first word is a section's name
     assert split_selection(["development:x"], set(), sections) == (None, None, ["development:x"])
     with pytest.raises(click.UsageError, match="One section per run"):
-        split_selection(["dev", "staging-local"], set(), sections)
+        split_selection(["dev", "staging-local"], set(), sections, {"dev": "development"})
 
 
 def test_double_dash_survives_click():
@@ -104,10 +106,10 @@ def test_run_group_keys_are_control_not_container_env(tmp_path):
 # ── end to end (dry run: commands are printed, not executed) ────────────────────────────────────
 
 
-def _invoke(tmp_path, monkeypatch, *args):
+def _invoke(tmp_path, monkeypatch, *args, rc=RC):
     ops = tmp_path / "devops" / "operationsdo"
     ops.mkdir(parents=True)
-    (ops / "app.operationsdorc").write_text(RC)
+    (ops / "app.operationsdorc").write_text(rc)
     cfg = {"name": "app", "services": {s: {} for s in SERVICES}, "networks": {}}
     monkeypatch.setattr(run_mod.Compose, "config", lambda self, all_profiles=False: cfg)
     monkeypatch.setattr(run_mod, "port_holder", lambda port, ignore: "")
@@ -121,7 +123,7 @@ def test_selection_ups_only_those_and_tears_nothing_down(tmp_path, monkeypatch):
     assert "only: backend scraper-backend" in r.output
     assert "-f compose/dev.yml up -d --build backend scraper-backend" in r.output
     assert " down" not in r.output
-    assert "Logs: operationsdo run --dev --core:backend --scraper:backend --skip-rebuild --logs" in r.output
+    assert "Logs: operationsdo run --development --core:backend --scraper:backend --skip-rebuild --logs" in r.output
 
 
 def test_selection_down_removes_only_the_selection(tmp_path, monkeypatch):
@@ -135,3 +137,18 @@ def test_passthrough_after_double_dash_reaches_up(tmp_path, monkeypatch):
     r = _invoke(tmp_path, monkeypatch, "--dev", "--no-hosts", "--skip-rebuild", "--", "--no-deps", "backend")
     assert r.exit_code == 0, r.output
     assert "up -d --no-deps backend" in r.output
+
+
+def test_an_old_rc_without_run_alias_still_answers_to_dev(tmp_path, monkeypatch):
+    """Backwards compatible: an rc written for ≤ 0.66 (no RUN_ALIAS) still runs with --dev, and is told how to say it."""
+    r = _invoke(tmp_path, monkeypatch, "--dev", "--no-hosts", "-d", "--core:backend",
+                rc=RC.replace("RUN_ALIAS = dev\n", ""))
+    assert r.exit_code == 0, r.output
+    assert "add `RUN_ALIAS = dev` to [development]" in r.output
+
+
+def test_local_runs_the_local_section_by_its_own_name(tmp_path, monkeypatch):
+    r = _invoke(tmp_path, monkeypatch, "--local", "--no-hosts", "-d", "--core:backend",
+                rc=RC.replace("[development]\nRUN_ALIAS = dev\n", "[local]\n"))
+    assert r.exit_code == 0, r.output
+    assert "[local]" in r.output and "Logs: operationsdo run --local" in r.output
