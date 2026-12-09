@@ -28,7 +28,8 @@ OPERATIONS_API_URL=http://localhost:7010
 
 COMMANDS = {"status", "install", "register", "use", "remove", "configure", "reclaim", "cache",
             "setup", "machines", "spawn", "settings", "apply", "resize", "sizes", "rm-machine",
-            "list", "pause", "resume", "rm", "attach", "inspect", "clean"}
+            "list", "pause", "resume", "rm", "attach", "inspect", "clean", "rename", "jobs-of",
+            "activity"}
 
 
 @pytest.fixture

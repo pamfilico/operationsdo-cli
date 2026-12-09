@@ -1,5 +1,16 @@
 # Changelog
 
+
+## 0.68.0 — 2026-12-09
+
+Needs operationsdo-sdk-python 0.15.0 and an operations.do that serves the new routes (deployed 2026-12-09).
+
+### Added
+- `gitlab pipelines timeline ID` — each job's start-end, how long it waited for a runner, the runner, stage, name, status.
+- `gitlab runner jobs-of RUNNER_ID --since 2h [--until] [--status]` — every job one runner ran in the window, all projects.
+- `gitlab runner activity [--since] [--until] [--pipeline ID]` — per runner its jobs and the gaps where it ran
+  nothing, flagged "idle while N jobs waited", with a per-runner total.
+- `gitlab runner rename MACHINE_ID NEW_NAME [--droplet]` — rename a runner machine (and, asked, its droplet).
 ## 0.67.0 (2026-12-09)
 
 ### Changed

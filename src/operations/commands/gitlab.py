@@ -661,6 +661,46 @@ def pipelines_wait(pipeline_id, timeout, interval, ref, api, as_json):
         sys.exit(1)
 
 
+def _span(job: dict) -> str:
+    """``10:04:24-10:06:00``, ``10:04:24-…`` while it runs, ``not started`` before."""
+    if not job.get("started_at"):
+        return f"{'not started':17}"
+    return f"{_hms(job.get('started_at'))}-{_hms(job.get('finished_at')) if job.get('finished_at') else '…':8}"
+
+
+def _hms(stamp: str | None) -> str:
+    """``2026-12-09T10:04:24.123Z`` -> ``10:04:24``."""
+    return (stamp or "")[11:19] or "--:--:--"
+
+
+def _secs(value) -> str:
+    if value is None:
+        return "-"
+    n = int(round(float(value)))
+    return f"{n // 60}m{n % 60:02d}s" if n >= 60 else f"{n}s"
+
+
+@pipelines.command("timeline")
+@click.argument("pipeline_id", type=int)
+@common()
+def pipelines_timeline(pipeline_id, ref, api, as_json):
+    """Who ran what, when: each job's start-end, how long it waited for a runner, and which runner took it.
+
+    Sorted by start; jobs that never started come last. Read from GitLab's job list, no job log.
+    """
+    t = api.sdk.gitlab.pipelines.timeline(pipeline_id)
+    if as_json:
+        return _dump(t)
+    p = t.get("pipeline") or {}
+    click.echo(f"#{p.get('id')}  {_status(p.get('status'))} {p.get('ref') or '-'}  created {_hms(p.get('created_at'))}")
+    click.echo(f"  {'START':8}-{'END':8}  {'WAITED':7} {'RUNNER':24} {'STAGE':12} {'NAME':28} STATUS")
+    for j in t.get("jobs") or []:
+        runner = (j.get("runner") or {}).get("description") or "-"
+        click.echo(f"  {_span(j)}  "
+                   f"{_secs(j.get('queued_duration')):7} {runner[:24]:24} {(j.get('stage') or '-')[:12]:12} "
+                   f"{(j.get('name') or '-')[:28]:28} {_status(j.get('status'))}")
+
+
 @pipelines.command("retry")
 @click.argument("pipeline_id", type=int)
 @common()

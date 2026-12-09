@@ -39,6 +39,12 @@ def runner_group(ctx):
         operationsdo gitlab runner jobs / stats       the recorded history, typical durations
         operationsdo gitlab runner job ID [--source gitlab]
 
+    Why did jobs wait? (from GitLab, via operations.do):
+
+        operationsdo gitlab runner activity --since 2h    idle gaps while this project's jobs waited
+        operationsdo gitlab runner jobs-of RUNNER_ID      every job one runner ran, all projects
+        operationsdo gitlab pipelines timeline ID         who ran what, when, and how long it waited
+
     A runner machine that is full or misbehaving:
 
         operationsdo gitlab runner inspect MACHINE_ID     what fills its disk, what it runs
@@ -402,6 +408,24 @@ def runner_apply(ctx, machine_id):
     click.echo(f"Applied: {m.get('summary') or 'configured'}  ({m.get('status')})")
 
 
+@runner_group.command("rename")
+@click.argument("machine_id")
+@click.argument("new_name")
+@click.option("--droplet", is_flag=True, help="Also rename its DigitalOcean droplet.")
+@click.pass_context
+def runner_rename(ctx, machine_id, new_name, droplet):
+    """Give a runner machine a new name (lowercase letters, digits and '-', at most 40).
+
+    Its GitLab registrations keep their descriptions. Jobs are matched to the machine by a runner
+    description equal to the name or starting with `<name>-`, so renaming a box to `ci3` claims every
+    `ci3-*` registration on it. `apply` afterwards changes nothing: config.toml does not carry the name.
+    """
+    api, _ = _machines_api(ctx)
+    m = api.sdk.gitlab.runner_machines.rename(machine_id, new_name, droplet=droplet) or {}
+    click.echo(f"Renamed machine {machine_id}: {m.get('previous_name') or '?'} -> {m.get('name') or new_name}"
+               + (" (droplet too)" if m.get("droplet_renamed") else ""))
+
+
 @runner_group.command("resize")
 @click.argument("machine_id")
 @click.argument("size")
@@ -578,6 +602,126 @@ def runner_attach(ctx, machine_id, group, scope, name):
                    f"(GitLab runner {out.get('runner_id')}, {out.get('runner_type')})")
     else:
         click.echo(f"{out.get('name')} is already registered on machine {machine_id} — nothing to do")
+
+
+# ── probes: which runner ran what, and when it sat idle while jobs waited ─────────────────────
+#
+# Read from GitLab's job lists by operations.do with the connector token; the rc's client key is
+# enough, for the runners its project can use. Another project's job on a shared box shows only its
+# path, name, stage, status and times.
+
+def _span(job: dict) -> str:
+    """``10:04:24-10:06:00``, ``10:04:24-…`` while it runs, ``not started`` before."""
+    if not job.get("started_at"):
+        return f"{'not started':17}"
+    return f"{_hms(job.get('started_at'))}-{_hms(job.get('finished_at')) if job.get('finished_at') else '…':8}"
+
+
+def _hms(stamp: str | None) -> str:
+    return (stamp or "")[11:19] or "--:--:--"
+
+
+def _secs(value) -> str:
+    if value is None:
+        return "-"
+    n = int(round(float(value)))
+    return f"{n // 60}m{n % 60:02d}s" if n >= 60 else f"{n}s"
+
+
+def _probe_job_line(j: dict) -> str:
+    runner = (j.get("runner") or {}).get("description") or "-"
+    return (f"  {_span(j)}  {_secs(j.get('queued_duration')):7} "
+            f"{j.get('id')!s:11} {(j.get('name') or '-')[:24]:24} {(j.get('stage') or '-')[:10]:10} "
+            f"{(j.get('status') or '-'):9} {runner[:20]:20} {j.get('project') or '-'}")
+
+
+_PROBE_HEADER = (f"  {'START':8}-{'END':8}  {'WAITED':7} {'JOB':11} {'NAME':24} {'STAGE':10} "
+                 f"{'STATUS':9} {'RUNNER':20} PROJECT")
+
+
+@runner_group.command("jobs-of")
+@click.argument("runner_id", type=int)
+@click.option("--since", default="2h", show_default=True, help="30m / 2h / 1d or an ISO time.")
+@click.option("--until", default=None, help="End of the window (default: now).")
+@click.option("--status", "status_filter", default=None, help="running / pending / success / failed / canceled.")
+@click.option("--json", "as_json", is_flag=True, help="Print the raw JSON.")
+@click.pass_context
+def runner_jobs_of(ctx, runner_id, since, until, status_filter, as_json):
+    """Every job one runner ran in a window, across every project it serves (from GitLab, via operations.do).
+
+    The runner id is from `gitlab runner list`. WAITED is how long each job sat pending before a runner took it.
+
+      operationsdo -c <rc> gitlab runner jobs-of 12345 --since 2h
+    """
+    api, _ = _machines_api(ctx)
+    jobs = api.sdk.gitlab.runners.jobs(runner_id, since=since, until=until, status=status_filter) or []
+    if as_json:
+        click.echo(json.dumps(jobs, indent=2))
+        return
+    if not jobs:
+        click.echo(f"Runner {runner_id} ran no jobs in this window.")
+        return
+    click.echo(_PROBE_HEADER)
+    for j in sorted(jobs, key=lambda j: j.get("started_at") or "~"):
+        click.echo(_probe_job_line(j))
+
+
+@runner_group.command("activity")
+@click.option("--since", default=None, help="30m / 2h / 1d or an ISO time (default 2h, or the pipeline's start).")
+@click.option("--until", default=None, help="End of the window (default: now, or the pipeline's end).")
+@click.option("--pipeline", "pipeline_id", type=int, default=None,
+              help="Only this pipeline's jobs count as waiting; without --since the window is its life.")
+@click.option("--json", "as_json", is_flag=True, help="Print the raw JSON.")
+@click.pass_context
+def runner_activity(ctx, since, until, pipeline_id, as_json):
+    """Each runner's jobs and the gaps where it ran nothing — flagged when this project's jobs waited meanwhile.
+
+    A gap "idle while N jobs waited" is time a runner could have worked and did not: a feeder polling
+    other registrations, a paused runner, tags that do not match.
+
+      operationsdo -c <rc> gitlab runner activity --since 2h
+      operationsdo -c <rc> gitlab runner activity --pipeline 123456
+    """
+    api, _ = _machines_api(ctx)
+    data = api.sdk.gitlab.runners.activity(since=since, until=until, pipeline=pipeline_id) or {}
+    if as_json:
+        click.echo(json.dumps(data, indent=2))
+        return
+    w = data.get("window") or {}
+    click.echo(f"Window {w.get('since')} → {w.get('until')}"
+               + (f"  (pipeline {data['pipeline']})" if data.get("pipeline") else "")
+               + f"  · {data.get('project_jobs', 0)} project jobs")
+    for row in data.get("runners") or []:
+        r = row.get("runner") or {}
+        state = "paused" if r.get("paused") else ("online" if r.get("online") else "offline")
+        click.echo(f"\nrunner {r.get('id')}  {r.get('description') or '-'}  ({r.get('type') or '-'}, {state})")
+        if row.get("skipped"):
+            click.echo(f"  skipped: {row['skipped']}")
+            continue
+        events = [(j.get("started_at") or "~", _probe_job_line(j)) for j in row.get("jobs") or []]
+        for g in row.get("idle_gaps") or []:
+            waited = g.get("waiting") or []
+            line = f"  {_hms(g.get('from'))}-{_hms(g.get('to'))}  idle {_secs(g.get('seconds'))}"
+            if waited:
+                names = ", ".join(f"{x.get('name')} #{x.get('id')}" for x in waited[:4])
+                more = f" +{len(waited) - 4}" if len(waited) > 4 else ""
+                line = click.style(f"{line} — idle while {len(waited)} job{'s' if len(waited) != 1 else ''} "
+                                   f"waited ({_secs(g.get('waiting_seconds'))}): {names}{more}", fg="yellow")
+            events.append((g.get("from") or "", line))
+        if not events:
+            click.echo("  (no jobs and no gaps in this window)")
+        for _, line in sorted(events, key=lambda e: e[0]):
+            click.echo(line)
+        if row.get("truncated"):
+            click.echo("  … more jobs than one walk reads (1,000): narrow the window")
+    summary = data.get("summary") or {}
+    if summary.get("runners"):
+        click.echo("\nIdle while jobs waited:")
+        for s in summary["runners"]:
+            click.echo(f"  {s.get('description') or s.get('id')!s:28} {_secs(s.get('idle_while_waiting_seconds')):>8} "
+                       f"in {s.get('gaps_with_waiting', 0)} gap(s)   (idle {_secs(s.get('idle_seconds'))}, "
+                       f"{s.get('jobs', 0)} jobs)")
+        click.echo(f"  {'total':28} {_secs(summary.get('idle_while_waiting_seconds')):>8}")
 
 
 # now / logs / jobs / stats / job — watching CI without polling GitLab (gitlab_monitor.py)
