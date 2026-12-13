@@ -37,14 +37,81 @@ for what it is called on that cluster.
 
 from __future__ import annotations
 
+import base64
 import fnmatch
 import json
+import os
+import re
+import tempfile
 
 import click
+import requests
 
 from operations import monitoring
-from operations.commands.databases import _resolve_cluster, _scrape_dbaas_prometheus
 from operations.do_client import client_from_ctx
+
+# The DBaaS Prometheus scrape. It lived in `databases.py` until `do databases` moved onto
+# operations.do (0.69.0); `do redis` still reads DigitalOcean directly, so it is kept here.
+
+def _cluster_ca_file(client, cluster_id) -> str:
+    """The cluster's CA certificate (``GET /databases/<id>/ca``) in a temp file, for TLS verification."""
+    ca = ((client.get(f"/databases/{cluster_id}/ca") or {}).get("ca") or {}).get("certificate")
+    if not ca:
+        raise click.ClickException(f"DigitalOcean returned no CA certificate for cluster {cluster_id}.")
+    fd, path = tempfile.mkstemp(prefix="do-db-ca-", suffix=".pem")
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(base64.b64decode(ca))
+    return path
+
+
+def _cluster_id_for_host(client, host) -> str:
+    for c in client.paginate("/databases", "databases"):
+        hosts = {(c.get("connection") or {}).get("host"), (c.get("private_connection") or {}).get("host")}
+        hosts |= {e.get("host") for e in c.get("metrics_endpoints") or []}
+        if host in hosts:
+            return c["id"]
+    raise click.ClickException(f"No managed database cluster has host {host}.")
+
+
+def _scrape_dbaas_prometheus(client, host):
+    """Scrape a cluster's DBaaS Prometheus endpoint (host:9273) using the account-wide
+    metrics credentials from /databases/metrics/credentials. Returns {name: {labels: float}}.
+
+    The credentials are account-wide, so the endpoint's certificate is verified against the
+    cluster's own CA. ``OPERATIONSDO_DB_METRICS_INSECURE=1`` skips that (DigitalOcean's curl example
+    uses ``-k``) — only for a cluster whose certificate does not verify."""
+    cr = client.get("/databases/metrics/credentials").get("credentials") or {}
+    user, pw = cr.get("basic_auth_username"), cr.get("basic_auth_password")
+    if not user:
+        raise click.ClickException("No DBaaS metrics credentials on this account.")
+    insecure = os.environ.get("OPERATIONSDO_DB_METRICS_INSECURE") == "1"
+    ca_file = None if insecure else _cluster_ca_file(client, _cluster_id_for_host(client, host))
+    try:
+        resp = requests.get(f"https://{host}:9273/metrics", auth=(user, pw), timeout=20,
+                            verify=False if insecure else ca_file)
+    except requests.exceptions.SSLError as exc:
+        raise click.ClickException(
+            f"{host}:9273 did not present a certificate signed by the cluster's CA — not sending the "
+            f"metrics credentials. Set OPERATIONSDO_DB_METRICS_INSECURE=1 to skip the check. ({exc})")
+    finally:
+        if ca_file:
+            os.unlink(ca_file)
+    if resp.status_code != 200:
+        raise click.ClickException(f"Metrics scrape failed ({resp.status_code}) for {host}:9273")
+    out = {}
+    line_re = re.compile(r"^([a-z_]+)\{([^}]*)\}\s+([0-9.eE+-]+)")
+    for line in resp.text.splitlines():
+        if line.startswith("#"):
+            continue
+        m = line_re.match(line)
+        if not m:
+            continue
+        try:
+            out.setdefault(m.group(1), {})[m.group(2)] = float(m.group(3))
+        except ValueError:
+            pass
+    return out
+
 
 #: Engine identifiers DigitalOcean uses for the Redis-compatible offerings.
 #: ``valkey`` is the fork DigitalOcean moved to for new clusters; both speak the

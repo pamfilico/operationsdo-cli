@@ -64,7 +64,8 @@ operationsdo droplet verify                     # containers, HTTP, security bas
 
 Deploys, hardening and verification need only the rc and SSH access to the droplet. Commands under
 `client`, `gitlab`, `app` and `do dns` go through [operations.do](https://operations.do) and need its
-API key in the rc (`OPERATIONS_API_KEY`). `do apps` and `do databases` call DigitalOcean directly
+API key in the rc (`OPERATIONS_API_KEY`). `do apps` and `do databases` go through operations.do too;
+a few older `do` groups still call DigitalOcean directly
 (see [DigitalOcean API token](#digitalocean-api-token)).
 
 ## Command namespaces
@@ -493,11 +494,12 @@ for this: the project is the client's binding (`operationsdo gitlab status`).
 
 ## DigitalOcean API token
 
-Most commands need nothing but the `.operationsdorc` and SSH. Two groups —
-`operationsdo do apps` and `operationsdo do databases` — reach resources that have no operations.do SDK endpoint
-(App Platform, managed databases) and so call the DigitalOcean v2 API directly.
+Most commands need nothing but the `.operationsdorc` and SSH. `operationsdo do apps` and
+`operationsdo do databases` go through operations.do (`OPERATIONS_API_KEY`) and never use a
+DigitalOcean token. A few older groups (`do redis`, `do spaces` keys, `do appspec`, droplet listings,
+and `do databases backup <cluster>`'s credential lookup) still call the DigitalOcean v2 API directly.
 
-The `.operationsdorc` holds no DigitalOcean token; operations.do holds it. These two groups read,
+The `.operationsdorc` holds no DigitalOcean token; operations.do holds it. Those groups read,
 on the operator's laptop:
 
 1. `DIGITALOCEAN_ACCESS_TOKEN` in the environment
@@ -506,8 +508,7 @@ on the operator's laptop:
 Nothing a CI pipeline runs (`deploy`, `verify`, `scan`, `registry-login`, …) needs a DigitalOcean token.
 
 Create a token at <https://cloud.digitalocean.com/account/api/tokens>. It needs
-read scope for `list` / `spec` / `env` / `firewall`, and write scope for
-`release-domain` / `allow-droplet` / `deny-droplet`.
+read scope for the reads and write scope for the changes of those groups.
 
 
 ## Usage
@@ -1051,100 +1052,98 @@ operationsdo do apps release-domain 1234-abcd --domain example.com --backup spec
 operationsdo --dry-run do apps release-domain 1234-abcd --domain example.com   # preview only
 ```
 
-### Managed database commands (replaces `doctl databases`)
+### Managed database commands (through operations.do)
 
-A managed database's **trusted sources** are the quietest way to break a
-migration. While an app runs on App Platform the app is the trusted source; move
-it to a droplet and, if the cluster has any firewall rules at all, the droplet is
-refused — with connection *timeouts* rather than an obvious permission error.
+Every `operationsdo do databases …` command goes through operations.do with the rc's
+`OPERATIONS_API_KEY` (scopes `databases:read`, `databases:write`, and `databases:secrets` to see a
+password). There is no DigitalOcean token and no fallback: without the key the command stops with
+"needs operations.do: add OPERATIONS_API_KEY to the rc". CLUSTER is a name or an id.
 
-#### `operationsdo do databases list [--json]`
-
-List managed database clusters.
-
-#### `operationsdo do databases firewall CLUSTER_ID [--json]`
-
-Show a cluster's trusted sources.
-
-An **empty** list is not a misconfiguration — it means no source restriction, so
-the cluster accepts connections from anywhere with the password, over TLS. A
-**non-empty** list means every client must be named explicitly, and a new droplet
-is refused until it is added.
-
-#### `operationsdo do databases allow-droplet CLUSTER_ID --droplet NAME_OR_ID [--yes]`
-
-Add a droplet to a cluster's trusted sources. Run it **before** pointing an app on
-that droplet at the database.
-
-Accepts a droplet **name** as well as an id. The API replaces the whole rule set
-on write, so this reads the current rules, appends, and writes back — it never
-sends a bare list, which would silently revoke everything else's access. Adding
-the first rule to an unrestricted cluster switches it to allow-list mode, and the
-command warns before doing so.
+Every change to the cluster (resize, pools, settings, trusted sources, users, password rotation,
+DigitalOcean's alert rules) asks you to **type the cluster's name**; `--yes` sends it for you.
+Changes to operations.do's own alert rules and the watch ask nothing. No read returns a password.
 
 ```bash
-operationsdo do databases firewall 95028fce-...            # check first
-operationsdo do databases allow-droplet 95028fce-... --droplet web-1
+operationsdo do databases list                                   # clusters
+operationsdo do databases health pgcluster1 [--range 1h|24h|7d]  # status, CPU/memory/disk/load, connections; exit 1 while a problem fires
+operationsdo do databases metrics pgcluster1                     # the numbers now
+operationsdo do databases history pgcluster1 --since 24h         # sparklines (cpu, memory, disk, load_15; up to 7 days)
+operationsdo do databases events pgcluster1                      # maintenance, resize, failover…
+operationsdo do databases connections pgcluster1                 # in use vs the limit (warns past 90%)
 ```
 
-#### `operationsdo do databases deny-droplet CLUSTER_ID --droplet NAME_OR_ID [--yes]`
-
-Remove a droplet from the trusted sources (decommissioning).
-
-#### `operationsdo do databases connections CLUSTER [--json]`
-
-How much of the cluster's connection limit is in use, per database, split active/idle.
-
-Connection exhaustion is a **cluster-wide** failure that reads like an app-specific one — every
-database on the cluster starts refusing with `FATAL: remaining connection slots are reserved for
-roles with the SUPERUSER attribute`, naming none of the apps responsible. So the number that
-matters is not "is my app fine" but "how much of the shared limit is left". Warns past 90%.
-
-Reads the same DBaaS Prometheus endpoint as `operationsdo do databases metrics`, so it needs no database
-credentials. `max_connections` is not exposed by the API or the exporter, so it is derived from
-the plan slug — DigitalOcean allots 25 connections per GB of RAM and reserves 3 for superusers
-(verified: `db-s-1vcpu-2gb` -> 50, which is what `SHOW max_connections` returns).
-
-```
-pgcluster1  (a1b2c3d4-...)   db-s-1vcpu-2gb
-  max_connections   50   (47 usable, 3 reserved for superusers)
-  used by databases 31   - 16 free
-
-  DATABASE                TOTAL  ACTIVE   IDLE
-  appdb                  19       1     18
-  otherdb                5       0      5
-```
-
-#### `operationsdo do databases pools CLUSTER [--json]`
-
-List the cluster's connection pools and total what they reserve.
-
-#### `operationsdo do databases pool-create CLUSTER --name N --db D --user U --size S [--mode transaction]`
-
-Put a PgBouncer pool in front of one database.
-
-A pool multiplexes: in `transaction` mode a server connection is held only for the length of a
-transaction, so a pool of 12 serves far more than 12 idle app connections. That is how you get a
-20-container stack off 20 connections without buying a bigger cluster.
-
-Two things to know before you run it:
-
-* The pool **reserves** its size from the same cluster limit — it reallocates capacity, it does
-  not add any.
-* The URI it returns has a **different port** and the **pool name in place of the database
-  name**. Point the app at it, but keep migrations (alembic wants a real session for DDL) and
-  anything reading `pg_stat_activity` on the **direct** URI — through a pooler that view shows
-  the pooler's own connections, not your app's.
-
-`transaction` mode forbids session state: LISTEN/NOTIFY, advisory locks, server-side cursors,
-session `SET`, temp tables. Check the app before choosing it.
+#### Alerts
 
 ```bash
-operationsdo do databases connections pgcluster1                       # what is the damage
-operationsdo do databases pool-create pgcluster1 --name appdb-pool \
-    --db appdb --user myapp --size 12
-operationsdo do databases pools pgcluster1                             # what is left for everyone else
+operationsdo do databases alerts pgcluster1                                    # our rules, DigitalOcean's, the problems
+operationsdo do databases alerts add pgcluster1 --metric cpu --above 80 --for 10m
+operationsdo do databases alerts off|on|rm pgcluster1 <rule-id>                # a DigitalOcean rule's uuid asks for the cluster name
+operationsdo do databases alerts watch pgcluster1 --every 10 --email off [--to me@example.com] [--on|--off]
+operationsdo do databases alerts recommended pgcluster1                        # put back the recommended rules
+operationsdo do databases alerts check pgcluster1                              # check now
 ```
+
+#### Size and settings
+
+```bash
+operationsdo do databases plans pgcluster1 [--all]
+operationsdo do databases resize pgcluster1 db-s-2vcpu-4gb [--nodes 2] [--yes]
+operationsdo do databases settings pgcluster1
+operationsdo do databases set pgcluster1 --maintenance "sun 03:00" --autoscale on [--setting KEY=VALUE] [--tag prod]
+```
+
+#### Trusted sources
+
+A cluster's **trusted sources** are the quietest way to break a migration: move an app to a droplet
+and, if the cluster has any rules at all, the droplet is refused with connection *timeouts*. An
+**empty** list means no source restriction (anywhere with the password, over TLS); adding the first
+rule switches the cluster to allow-list mode, and `allow-droplet` warns before doing so. Both
+commands read the whole list, change one entry and write it back (the write replaces the list).
+
+```bash
+operationsdo do databases firewall pgcluster1                       # check first
+operationsdo do databases allow-droplet pgcluster1 --droplet web-1  # name or id
+operationsdo do databases deny-droplet pgcluster1 --droplet web-1
+```
+
+#### Pools
+
+A pool (PgBouncer) multiplexes: in `transaction` mode a server connection is held only for a
+transaction. It **reserves** its size from the cluster's limit — `pools` prints the limit, what is
+reserved and what is left, and which clients' rcs point at each pool. The pool's URI has a
+**different port** and the **pool name in place of the database name**; keep migrations and
+`pg_stat_activity` tools on the direct URI. `transaction` mode forbids session state (LISTEN/NOTIFY,
+advisory locks, server-side cursors, session `SET`, temp tables).
+
+```bash
+operationsdo do databases pools pgcluster1
+operationsdo do databases pool-create pgcluster1 --name appdb-pool --db appdb --user myapp --size 12 [--yes]
+operationsdo do databases pool-delete pgcluster1 appdb-pool [--yes] [--force]   # type the POOL's name; --force when a client still uses it
+```
+
+`pool-create` writes the URI with its password to `./<pool>.uri` (mode 0600) instead of printing it.
+
+#### Users and URIs
+
+```bash
+operationsdo do databases users pgcluster1                         # names, roles, which clients connect as each
+operationsdo do databases user-create pgcluster1 --name app_user --db appdb
+operationsdo do databases user-rotate pgcluster1 app_user          # doadmin: --confirm doadmin
+operationsdo do databases uri pgcluster1 --db appdb --user app_user [--show-password] [--pool appdb-pool]
+operationsdo do databases dbs pgcluster1                           # databases inside the cluster
+operationsdo do databases db-create pgcluster1 appdb
+operationsdo do databases grant-owner pgcluster1 --db appdb --user app_user [--execute --confirm doadmin]
+```
+
+`user-create` (Postgres) shows operations.do's plan — shape **0** (empty database: the user owns
+it), **A** (an app role owns the tables: the user joins it) or **B** (doadmin owns them: they move
+to a NOLOGIN owner role the user joins) and the exact statements — then, after you type the
+cluster's name, creates the user, runs them and prints four probes (read, create table, alter
+table, read `alembic_version`). MySQL/Valkey get a plain create. `user-create` and `user-rotate`
+write the new password to `./<user>.password` (mode 0600) and never print it; `user-rotate` first
+lists the clients whose rc connects as that user. `uri` keeps a `{PASSWORD}` placeholder unless
+you pass `--password` or `--show-password` (one user's password, recorded by operations.do;
+doadmin needs `--confirm doadmin`).
 
 #### `operationsdo do databases pool-audit [--pooled-port 25061] [--json]`
 
@@ -1156,11 +1155,6 @@ were **recreated**. Restarting the two obvious services is not the same as resta
 every cron and worker container keeps the old direct URI until it is recreated too.
 
 Credentials are stripped on the droplet, before anything crosses the wire.
-
-#### `operationsdo do databases pool-delete CLUSTER POOL_NAME [--yes]`
-
-Delete a pool. Anything still pointed at its URI stops connecting immediately, so repoint the
-apps first.
 
 ### Local backups
 

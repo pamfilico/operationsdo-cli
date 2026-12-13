@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.69.0 (2026-12-13)
+
+### Changed
+- Every `do databases …` command goes through operations.do (SDK `do.databases`, needs `operationsdo-sdk-python`
+  0.16.0) with the rc's `OPERATIONS_API_KEY` — no DigitalOcean token, no fallback. Without the key the command stops:
+  "needs operations.do: add OPERATIONS_API_KEY to the rc". Scopes: `databases:read`, `databases:write`,
+  `databases:secrets`. Same names and arguments; CLUSTER is a name or id everywhere (`firewall`, `allow-droplet`,
+  `deny-droplet` took only an id before).
+- Every change to the cluster asks you to type its name; `--yes` sends it. `resize`, `allow-droplet`,
+  `deny-droplet` as before, now also `pool-create` (new `--yes`). `pool-delete` asks for the POOL's name and is refused
+  while a client's rc points at the pool, unless `--force` (new).
+- `metrics`, `history` and `connections` read operations.do's health route: `history` serves cpu, memory, disk and
+  load_15 (up to 7 days; `load_1`, `load_5`, `throughput` are refused); `connections` shows now vs the limit, without
+  the per-database split; `metrics` shows load over 15 minutes and no disk I/O.
+- `pools` adds the limit, what is left, and which clients use each pool. `pool-create` writes the URI with its
+  password to `./<pool>.uri` (0600) instead of printing it.
+- `users` shows which clients connect as each user, never a password.
+- `user-create` runs operations.do's protocol: plan (shape 0/A/B and the statements) → type the cluster's name →
+  create, run, four probes; a failed probe exits 1. The password goes to `./<user>.password` (0600), never the
+  terminal. `--owner-role`, `--reassign` and `--show-password` are accepted and ignored. MySQL/Valkey: plain create.
+- `uri --show-password` asks operations.do for one user's password (recorded there); doadmin needs
+  `--confirm doadmin`. Without it the URI keeps `{PASSWORD}`.
+- `grant-owner --execute` reads doadmin's password through operations.do and needs `--confirm doadmin`.
+- `dbs` and `db-create` read the databases from operations.do's connection info.
+
+### Added
+- `do databases health <cluster>` (exit 1 while a problem fires), `events <cluster>`, `settings <cluster>`,
+  `set <cluster> --maintenance "sun 03:00" --autoscale on|off --setting K=V --tag T --version V`.
+- `do databases alerts <cluster>` and `alerts add|on|off|rm|watch|recommended|check`.
+- `do databases user-rotate <cluster> <user>`: lists who connects as the user, asks for its name (doadmin:
+  `--confirm doadmin`), writes the new password to `./<user>.password` (0600).
+
+### Unchanged
+- `backup`, `backups`, `restore-check`, `pool-audit`, `load` (local / SSH). `backup <cluster>` still reads the
+  cluster's credentials from DigitalOcean directly (`--uri` does not).
 
 ## 0.68.0 — 2026-12-09
 
@@ -11,6 +46,7 @@ Needs operationsdo-sdk-python 0.15.0 and an operations.do that serves the new ro
 - `gitlab runner activity [--since] [--until] [--pipeline ID]` — per runner its jobs and the gaps where it ran
   nothing, flagged "idle while N jobs waited", with a per-runner total.
 - `gitlab runner rename MACHINE_ID NEW_NAME [--droplet]` — rename a runner machine (and, asked, its droplet).
+
 ## 0.67.0 (2026-12-09)
 
 ### Changed

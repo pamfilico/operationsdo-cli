@@ -227,3 +227,34 @@ def test_first_is_none_when_absent():
 ])
 def test_human_bytes(value, expected):
     assert _human_bytes(value) == expected
+
+
+# ── the metrics scrape verifies TLS against the cluster's own CA ───────────────
+def test_metrics_scrape_verifies_against_the_cluster_ca(monkeypatch):
+    import base64 as _b64
+    seen = {}
+
+    class C:
+        def get(self, path):
+            if path == "/databases/metrics/credentials":
+                return {"credentials": {"basic_auth_username": "u", "basic_auth_password": "p"}}
+            assert path == "/databases/c1/ca"
+            return {"ca": {"certificate": _b64.b64encode(b"-----BEGIN CERTIFICATE-----\n").decode()}}
+
+        def paginate(self, path, key):
+            return [{"id": "c1", "connection": {"host": "db.example.com"}}]
+
+    class R:
+        status_code, text = 200, 'pg_up{a="b"} 1\n'
+
+    def fake_get(url, auth, timeout, verify):
+        seen["verify"] = verify
+        assert open(verify, "rb").read().startswith(b"-----BEGIN CERTIFICATE")
+        return R()
+
+    monkeypatch.delenv("OPERATIONSDO_DB_METRICS_INSECURE", raising=False)
+    monkeypatch.setattr(redis_cmd.requests, "get", fake_get)
+    assert redis_cmd._scrape_dbaas_prometheus(C(), "db.example.com") == {"pg_up": {'a="b"': 1.0}}
+    assert seen["verify"] not in (False, True)          # a CA file, never "skip"
+    import os as _os
+    assert not _os.path.exists(seen["verify"])          # temp CA removed afterwards
