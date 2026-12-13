@@ -63,7 +63,7 @@ rotation (sections to add) · store (in sync / push: +n −m keys).
 - `health rc`: `--submit` opt-in instead of `--no-submit` opt-out; the "only the .example exists" warning
   names `operationsdo suite sync --apply`; no `[development]`/`[prod-local]` warning on a `role = suite` rc
   whose sub-app rcs declare them.
-- Rotation: **named instances** of a method, `[rotation:smtp2go:app-a]`,
+- Rotation (**built in 0.70.0**): **named instances** of a method, `[rotation:smtp2go:app-a]`,
   `[rotation:base64url32:app-b]`, so two apps on one suite rotate independently and two SMTP2GO users
   can both be declared. `section_for` matches by key as today; the name after the second `:` is only a
   label (ledger entries carry it).

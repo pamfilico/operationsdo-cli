@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.70.0 (2026-12-13)
+
+### Added
+- `secrets`: **named instances** of a rotation method, `[rotation:<method>:<label>]` — e.g.
+  `[rotation:base64url32:NEXTAUTH_SECRET_WEB]` and `[rotation:base64url32:NEXTAUTH_SECRET_API]`, or
+  `[rotation:smtp2go:web]` and `[rotation:smtp2go:api]` — so one rc declares one section per secret and
+  `secrets rotate <KEY>` rotates only that section's keys. Before, the rc held ONE section per method, so a
+  suite's secrets with different values had to be rotated by repointing it. The section is still matched by
+  key; the label is only its name (`secrets list` and the ledger show it). `[rotation:<method>]` without a label
+  works as before. An empty label (`[rotation:base64url32:]`) is refused.
+
 ## 0.69.0 (2026-12-13)
 
 ### Changed

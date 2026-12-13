@@ -7,7 +7,12 @@
     [rotation:smtp2go]              ; platform method: operations.do generates it and sets it at SMTP2GO
     keys  = SMTP_PASSWORD, EMAIL_SERVER_PASSWORD
 
-The section name is either a GENERATOR (standard rotation) or a built-in PLATFORM method. The body
+    [rotation:base64url32:MAGIC_LINK_SECRET]   ; a LABEL after the method: one section per secret
+    keys  = MAGIC_LINK_SECRET
+
+The section name is either a GENERATOR (standard rotation) or a built-in PLATFORM method, optionally followed
+by ``:<label>`` so one rc can declare several secrets of the same method, each rotated on its own (a suite's
+NEXTAUTH_SECRET_A and NEXTAUTH_SECRET_B hold different values, so they cannot share a section). The body
 names env keys (never values): all of them hold one value today, and all get the new one. No line in
 these sections starts with an env key name, so tools that replace the first ``KEY=`` line of a file
 cannot hit them. They never reach a container (the env is built from the target section + DEFAULT).
@@ -81,7 +86,9 @@ def load_sections(rc_path: Path, target: str) -> list[Section]:
     for name in parser.sections():
         if not name.startswith(PREFIX):
             continue
-        kind = name[len(PREFIX):]
+        kind, sep, label = name[len(PREFIX):].partition(":")   # "base64url32:MAGIC_LINK_SECRET" → method, label
+        if sep and not label.strip():
+            raise RotationError(f"[{name}]: an empty label after the method (write [rotation:{kind}:<label>])")
         if kind in GENERATORS:
             method, generator = "standard", kind
         elif kind in PLATFORMS:
